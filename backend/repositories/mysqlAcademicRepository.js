@@ -35,6 +35,8 @@ const mapRow = (row) => {
 };
 
 const createId = () => crypto.randomBytes(12).toString('hex');
+const withDefault = (value, fallback) =>
+  value === undefined || value === null ? fallback : value;
 const parsePositiveInteger = (value, fallback) => {
   const parsed = Number.parseInt(value, 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -580,10 +582,10 @@ const saveSubjectLectures = async (connection, subjectId, lectures) => {
       [
         subjectId,
         lecture.standard,
-        lecture.weeklyLectures === undefined ? 5 : lecture.weeklyLectures,
+        withDefault(lecture.weeklyLectures, 5),
         lecture.lectureDuration || '60',
-        lecture.totalPortionLectures === undefined ? 40 : lecture.totalPortionLectures,
-        lecture.weightage === undefined ? 1 : lecture.weightage,
+        withDefault(lecture.totalPortionLectures, 40),
+        withDefault(lecture.weightage, 1),
       ]
     );
   }
@@ -610,11 +612,11 @@ const createSubject = async ({ schoolId, data }) => {
         data.name,
         data.code,
         data.description || null,
-        data.maxMarks === undefined ? 100 : data.maxMarks,
-        data.minMarks === undefined ? 35 : data.minMarks,
+        withDefault(data.maxMarks, 100),
+        withDefault(data.minMarks, 35),
         data.standard || null,
-        data.defaultWeeklyLectures === undefined ? 5 : data.defaultWeeklyLectures,
-        data.weightage === undefined ? 1 : data.weightage,
+        withDefault(data.defaultWeeklyLectures, 5),
+        withDefault(data.weightage, 1),
       ]
     );
     if (data.lecturesPerStandard !== undefined) {
@@ -649,7 +651,10 @@ const updateSubject = async ({ schoolId, subjectId, updates }) => {
     const entries = Object.entries(columns)
       .filter(([field]) => Object.prototype.hasOwnProperty.call(updates, field)
         && updates[field] !== undefined)
-      .map(([field, column]) => [column, updates[field]]);
+      .map(([field, column]) => [
+        column,
+        field === 'weightage' ? withDefault(updates[field], 1) : updates[field],
+      ]);
     if (entries.length > 0) {
       await connection.execute(
         `UPDATE subjects SET ${entries.map(([column]) => `\`${column}\` = ?`).join(', ')},

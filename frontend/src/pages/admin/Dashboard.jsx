@@ -1300,12 +1300,15 @@ const AdminDashboard = () => {
         standard: subjectForm.standards.join(','),
         lecturesPerStandard: subjectForm.standards.map(std => {
           const matched = subjectForm.lecturesPerStandard?.find(l => l.standard === std);
+          const configuredWeightage = Number(matched?.weightage);
           return {
             standard: std,
             weeklyLectures: matched ? Math.ceil(Number(matched.totalPortionLectures) / 30) : 2,
             lectureDuration: matched ? matched.lectureDuration : '60',
             totalPortionLectures: matched ? Number(matched.totalPortionLectures) : 40,
-            weightage: matched ? Number(matched.weightage) : 1
+            weightage: matched?.weightage != null && Number.isFinite(configuredWeightage)
+              ? configuredWeightage
+              : 1
           };
         })
       };

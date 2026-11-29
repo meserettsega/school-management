@@ -136,12 +136,15 @@ describe('MySQL academic repository', () => {
       data: {
         name: 'Mathematics',
         code: 'MATH',
-        lecturesPerStandard: [{ standard: '1', weeklyLectures: 5 }],
+        weightage: null,
+        lecturesPerStandard: [{ standard: '1', weeklyLectures: 5, weightage: null }],
       },
     });
 
     expect(connection.beginTransaction).toHaveBeenCalledTimes(1);
     expect(connection.execute).toHaveBeenCalledTimes(2);
+    expect(connection.execute.mock.calls[0][1][9]).toBe(1);
+    expect(connection.execute.mock.calls[1][1][5]).toBe(1);
     expect(connection.commit).toHaveBeenCalledTimes(1);
     expect(subject).toMatchObject({
       _id: '0123456789abcdef01234567',
