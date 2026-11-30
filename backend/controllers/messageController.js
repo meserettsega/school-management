@@ -3,9 +3,21 @@ const User = require('../models/User');
 const Teacher = require('../models/Teacher');
 const Student = require('../models/Student');
 const Family = require('../models/Family');
+const mysqlMessages = require('../repositories/mysqlMessageRepository');
+
+const sendMysqlError = (res, error) =>
+  res.status(error.statusCode || 500).json({ message: error.message });
 
 exports.getContacts = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const contacts = await mysqlMessages.getContacts({
+        schoolId: req.user.schoolId,
+        userRole: req.user.role,
+      });
+      return res.json({ contacts });
+    }
+
     const schoolId = req.user.schoolId;
     const userRole = req.user.role;
     const contacts = [];
@@ -27,6 +39,7 @@ exports.getContacts = async (req, res) => {
 
     res.json({ contacts });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -35,6 +48,21 @@ exports.getContacts = async (req, res) => {
 exports.sendMessage = async (req, res) => {
   try {
     const { recipientId, subject, message, attachments } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const createdMessage = await mysqlMessages.sendMessage({
+        schoolId: req.user.schoolId,
+        senderId: req.user.userId,
+        senderRole: req.user.role,
+        recipientId,
+        subject,
+        message,
+        attachments,
+      });
+      return res.status(201).json({
+        message: createdMessage,
+      });
+    }
 
     const senderRole = req.user.role;
     const senderModels = { admin: 'User', teacher: 'Teacher', student: 'Student', family: 'Family' };
@@ -85,6 +113,7 @@ exports.sendMessage = async (req, res) => {
       message: newMessage,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -93,6 +122,16 @@ exports.sendMessage = async (req, res) => {
 exports.getInbox = async (req, res) => {
   try {
     const { page = 1, limit = 10, isRead } = req.query;
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await mysqlMessages.getInbox({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        page,
+        limit,
+        isRead,
+      }));
+    }
+
     let query = {
       recipientId: req.user.userId,
       schoolId: req.user.schoolId,
@@ -116,6 +155,7 @@ exports.getInbox = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -124,6 +164,14 @@ exports.getInbox = async (req, res) => {
 exports.getSent = async (req, res) => {
   try {
     const { page = 1, limit = 10 } = req.query;
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await mysqlMessages.getSent({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        page,
+        limit,
+      }));
+    }
 
     const messages = await Message.find({
       senderId: req.user.userId,
@@ -146,6 +194,7 @@ exports.getSent = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -155,6 +204,15 @@ exports.getConversation = async (req, res) => {
   try {
     const { userId } = req.params;
     const { page = 1, limit = 50 } = req.query;
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await mysqlMessages.getConversation({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        otherUserId: userId,
+        page,
+        limit,
+      }));
+    }
 
     const messages = await Message.find({
       schoolId: req.user.schoolId,
@@ -171,6 +229,7 @@ exports.getConversation = async (req, res) => {
 
     res.json({ messages });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -178,6 +237,16 @@ exports.getConversation = async (req, res) => {
 // Mark Message as Read
 exports.markAsRead = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const message = await mysqlMessages.markAsRead({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        messageId: req.params.id,
+      });
+      if (!message) return res.status(404).json({ message: 'Message not found' });
+      return res.json({ message });
+    }
+
     const message = await Message.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -193,6 +262,7 @@ exports.markAsRead = async (req, res) => {
       message: message,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -200,6 +270,16 @@ exports.markAsRead = async (req, res) => {
 // Delete Message
 exports.deleteMessage = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const deleted = await mysqlMessages.deleteMessage({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        messageId: req.params.id,
+      });
+      if (!deleted) return res.status(404).json({ message: 'Message not found' });
+      return res.json({ message: 'Message deleted successfully' });
+    }
+
     const message = await Message.findOneAndDelete({
       _id: req.params.id,
       schoolId: req.user.schoolId,
@@ -215,6 +295,7 @@ exports.deleteMessage = async (req, res) => {
 
     res.json({ message: 'Message deleted successfully' });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -222,6 +303,14 @@ exports.deleteMessage = async (req, res) => {
 // Get Unread Count
 exports.getUnreadCount = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const unreadCount = await mysqlMessages.getUnreadCount({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+      });
+      return res.json({ unreadCount });
+    }
+
     const unreadCount = await Message.countDocuments({
       recipientId: req.user.userId,
       isRead: false,
@@ -230,6 +319,7 @@ exports.getUnreadCount = async (req, res) => {
 
     res.json({ unreadCount });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendMysqlError(res, error);
     res.status(500).json({ message: error.message });
   }
 };

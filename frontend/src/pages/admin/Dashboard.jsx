@@ -628,6 +628,9 @@ const AdminDashboard = () => {
       const resClasses = await apiClient.get('/classes?limit=1000');
       setClasses(resClasses.data.classes || []);
 
+      const resSubjects = await apiClient.get('/subjects');
+      setSubjects(resSubjects.data.subjects || []);
+
       const resTeachers = await apiClient.get('/teachers?limit=1000');
       setTeachers(resTeachers.data.teachers || []);
 
@@ -641,9 +644,6 @@ const AdminDashboard = () => {
       if (resProfile?.data?.user) {
         setSchoolName(resProfile.data.user.schoolId?.name || '');
       }
-
-      const resSubjects = await apiClient.get('/subjects').catch(() => ({ data: { subjects: [] } }));
-      setSubjects(resSubjects.data.subjects || []);
 
       const resExams = await apiClient.get('/marks/exams?limit=1000').catch(() => ({ data: { exams: [] } }));
       setExams(resExams.data.exams || []);
