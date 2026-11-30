@@ -1,6 +1,7 @@
 const Teacher = require('../models/Teacher');
 const User = require('../models/User');
 const Class = require('../models/Class');
+const mysqlTeachers = require('../repositories/mysqlTeacherRepository');
 
 // Helper to resolve Class ID from typed standard and division
 const resolveClassId = async (schoolId, standard, division) => {
@@ -17,6 +18,10 @@ exports.getAllTeachers = async (req, res) => {
   try {
     const { page = 1, limit = 10, search } = req.query;
     const schoolId = req.user.schoolId;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await mysqlTeachers.listTeachers({ schoolId, page, limit, search }));
+    }
 
     let query = { schoolId };
     if (search) {
@@ -54,6 +59,9 @@ exports.getAllTeachers = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -97,6 +105,29 @@ exports.getTeacherById = async (req, res) => {
 exports.createTeacher = async (req, res) => {
   try {
     const { name, email, password, phone, employeeId, ...rest } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { hashPassword, validatePasswordStrength } = require('../utils/password');
+      if (!validatePasswordStrength(password)) {
+        return res.status(400).json({ message: 'Password must be at least 6 characters, contain 1 capital letter, 1 number, and 1 special character' });
+      }
+      const teacher = await mysqlTeachers.createTeacher({
+        schoolId: req.user.schoolId,
+        adminId: req.user.userId,
+        data: {
+          ...rest,
+          name,
+          email,
+          password: await hashPassword(password),
+          phone,
+          employeeId,
+        },
+      });
+      return res.status(201).json({
+        message: 'Teacher created successfully',
+        teacher,
+      });
+    }
 
     // Check if any classes/standards and subjects exist for this school
     const Class = require('../models/Class');
@@ -173,6 +204,9 @@ exports.createTeacher = async (req, res) => {
       teacher,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     if (error.name === 'ValidationError') {
       const missingFields = Object.keys(error.errors).map(key => error.errors[key].message);
       return res.status(400).json({ message: `Validation Error: ${missingFields.join(', ')}` });

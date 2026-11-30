@@ -3,6 +3,7 @@ const TimetableConfig = require('../models/TimetableConfig');
 const Subject = require('../models/Subject');
 const Teacher = require('../models/Teacher');
 const Class = require('../models/Class');
+const mysqlTimetables = require('../repositories/mysqlTimetableRepository');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -135,6 +136,9 @@ function canTeacherTakeSlot(teacherId, day, slotIdx, teacherBusy, daySlots) {
 
 exports.getConfig = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json({ config: await mysqlTimetables.getConfig(req.user.schoolId) });
+    }
     const config = await TimetableConfig.findOne({ schoolId: req.user.schoolId });
     res.json({ config: config || null });
   } catch (e) { res.status(500).json({ message: e.message }); }
@@ -143,6 +147,17 @@ exports.getConfig = async (req, res) => {
 exports.saveConfig = async (req, res) => {
   try {
     const { schoolStartTime, schoolEndTime, lectureDurationMinutes, workingDays, breaks, academicYear } = req.body;
+    if (process.env.DB_ENGINE === 'mysql') {
+      const config = await mysqlTimetables.saveConfig(req.user.schoolId, {
+        schoolStartTime,
+        schoolEndTime,
+        lectureDurationMinutes,
+        workingDays,
+        breaks,
+        academicYear,
+      });
+      return res.json({ config });
+    }
     const config = await TimetableConfig.findOneAndUpdate(
       { schoolId: req.user.schoolId },
       { schoolStartTime, schoolEndTime, lectureDurationMinutes, workingDays, breaks, academicYear },
@@ -157,6 +172,13 @@ exports.saveConfig = async (req, res) => {
 exports.getTimetable = async (req, res) => {
   try {
     const { classId } = req.params;
+    if (process.env.DB_ENGINE === 'mysql') {
+      const timetables = await mysqlTimetables.listTimetables({
+        schoolId: req.user.schoolId,
+        classId,
+      });
+      return res.json({ timetables });
+    }
     const timetables = await Timetable.find({ schoolId: req.user.schoolId, classId })
       .populate('slots.subjectId', 'name code')
       .populate('slots.teacherId', 'name')
@@ -167,6 +189,10 @@ exports.getTimetable = async (req, res) => {
 
 exports.getAllTimetables = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const timetables = await mysqlTimetables.listTimetables({ schoolId: req.user.schoolId });
+      return res.json({ timetables });
+    }
     const timetables = await Timetable.find({ schoolId: req.user.schoolId })
       .populate('classId', 'standard division')
       .populate('slots.subjectId', 'name code')
@@ -179,6 +205,9 @@ exports.getAllTimetables = async (req, res) => {
 
 exports.generateTimetable = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(501).json({ message: 'Automatic timetable generation is not yet available with MySQL.' });
+    }
     const schoolId = req.user.schoolId;
     const { standards } = req.body;
 
