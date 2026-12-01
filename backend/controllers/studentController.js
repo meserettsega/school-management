@@ -1,12 +1,24 @@
 const Student = require('../models/Student');
 const User = require('../models/User');
 const Class = require('../models/Class');
+const mysqlStudents = require('../repositories/mysqlStudentRepository');
 
 // Get All Students
 exports.getAllStudents = async (req, res) => {
   try {
     const { classId, page = 1, limit = 10, search } = req.query;
     const schoolId = req.user.schoolId;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await mysqlStudents.listStudents({
+        schoolId,
+        classId,
+        page,
+        limit,
+        search,
+        user: req.user,
+      }));
+    }
 
     let query = { schoolId };
 
@@ -63,6 +75,9 @@ exports.getAllStudents = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -97,6 +112,31 @@ exports.getStudentById = async (req, res) => {
 exports.createStudent = async (req, res) => {
   try {
     const { name, email, password, phone, rollNumber, registrationNumber, classId, division, ...rest } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { hashPassword, validatePasswordStrength } = require('../utils/password');
+      if (!validatePasswordStrength(password)) {
+        return res.status(400).json({ message: 'Password must be at least 6 characters, contain 1 capital letter, 1 number, and 1 special character' });
+      }
+      const student = await mysqlStudents.createStudent({
+        schoolId: req.user.schoolId,
+        data: {
+          ...rest,
+          name,
+          email,
+          password: await hashPassword(password),
+          phone,
+          rollNumber,
+          registrationNumber,
+          classId,
+          division,
+        },
+      });
+      return res.status(201).json({
+        message: 'Student created successfully',
+        student,
+      });
+    }
 
     // Check if any classes/standards and subjects exist for this school
     const classCount = await Class.countDocuments({ schoolId: req.user.schoolId });
@@ -190,6 +230,9 @@ exports.createStudent = async (req, res) => {
       student,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     if (error.name === 'ValidationError') {
       const missingFields = Object.keys(error.errors).map(key => error.errors[key].message);
       return res.status(400).json({ message: `Validation Error: ${missingFields.join(', ')}` });
