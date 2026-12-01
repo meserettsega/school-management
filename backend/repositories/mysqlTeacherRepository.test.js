@@ -3,7 +3,7 @@ jest.mock('../config/mysqlDatabase', () => ({
 }));
 
 const { getMysqlPool } = require('../config/mysqlDatabase');
-const { listTeachers } = require('./mysqlTeacherRepository');
+const { getTeacherById, listTeachers } = require('./mysqlTeacherRepository');
 
 describe('MySQL teacher repository', () => {
   let pool;
@@ -78,5 +78,47 @@ describe('MySQL teacher repository', () => {
     expect(result.teachers[0]).not.toHaveProperty('password');
     expect(result.teachers[0]).not.toHaveProperty('passwordResetToken');
     expect(result.pagination).toEqual({ total: 1, pages: 1, currentPage: 1 });
+  });
+
+  test('loads a teacher detail only from the authenticated school without MongoDB', async () => {
+    pool.execute
+      .mockResolvedValueOnce([[
+        {
+          id: 'teacher-id',
+          school_id: 'school-id',
+          name: 'Teacher',
+          email: 'teacher@example.com',
+          password: 'hashed-password',
+          is_active: 1,
+          is_class_teacher: 0,
+          soft_delete: 0,
+          class_teacher_of: null,
+        },
+      ]])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[]]);
+
+    const teacher = await getTeacherById({
+      schoolId: 'school-id',
+      teacherId: 'teacher-id',
+    });
+
+    expect(pool.execute.mock.calls[0][0]).toContain(
+      'WHERE id = ? AND school_id = ? AND soft_delete = FALSE'
+    );
+    expect(pool.execute.mock.calls[0][1]).toEqual(['teacher-id', 'school-id']);
+    expect(teacher).toMatchObject({
+      _id: 'teacher-id',
+      schoolId: 'school-id',
+      name: 'Teacher',
+      subjectIds: [],
+      classIds: [],
+      qualifications: [],
+    });
+    expect(teacher).not.toHaveProperty('password');
   });
 });

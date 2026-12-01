@@ -69,6 +69,20 @@ exports.getAllTeachers = async (req, res) => {
 // Get Teacher by ID
 exports.getTeacherById = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const teacher = await mysqlTeachers.getTeacherById({
+        schoolId: req.user.schoolId,
+        teacherId: req.params.id,
+      });
+      if (!teacher) {
+        return res.status(404).json({ message: 'Teacher not found' });
+      }
+      if (req.user.role === 'teacher' && req.user.userId !== req.params.id) {
+        return res.status(403).json({ message: 'Access denied' });
+      }
+      return res.json({ teacher });
+    }
+
     let teacher = await Teacher.findById(req.params.id)
       .populate('subjectIds', 'name code')
       .populate('classIds', 'standard division')
@@ -97,6 +111,9 @@ exports.getTeacherById = async (req, res) => {
 
     res.json({ teacher });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -221,6 +238,26 @@ exports.createTeacher = async (req, res) => {
 // Update Teacher
 exports.updateTeacher = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const updates = { ...req.body };
+      if (updates.password) {
+        const { hashPassword } = require('../utils/password');
+        updates.password = await hashPassword(updates.password);
+      } else {
+        delete updates.password;
+      }
+      const teacher = await mysqlTeachers.updateTeacher({
+        schoolId: req.user.schoolId,
+        teacherId: req.params.id,
+        adminId: req.user.userId,
+        data: updates,
+      });
+      if (!teacher) {
+        return res.status(404).json({ message: 'Teacher not found' });
+      }
+      return res.json({ message: 'Teacher updated successfully', teacher });
+    }
+
     if (req.body.isClassTeacher !== undefined) {
       if (req.body.isClassTeacher && req.body.classTeacherStandard && req.body.classTeacherDivision) {
         req.body.classTeacherOf = await resolveClassId(
@@ -285,6 +322,9 @@ exports.updateTeacher = async (req, res) => {
       teacher,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -294,6 +334,30 @@ exports.deleteTeacher = async (req, res) => {
   try {
     if (req.user.role !== 'admin') {
       return res.status(403).json({ message: 'Access denied. Only administrators can delete teachers.' });
+    }
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const teacher = await mysqlTeachers.deleteTeacher({
+        schoolId: req.user.schoolId,
+        teacherId: req.params.id,
+      });
+      if (teacher) {
+        try {
+          const { deleteCloudinaryFile } = require('../utils/cloudinaryHelper');
+          if (teacher.photo) await deleteCloudinaryFile(teacher.photo);
+          if (teacher.documents) {
+            const documents = typeof teacher.documents === 'string'
+              ? JSON.parse(teacher.documents)
+              : teacher.documents;
+            for (const url of Object.values(documents)) {
+              if (url) await deleteCloudinaryFile(url);
+            }
+          }
+        } catch (cleanupError) {
+          console.error('Cloudinary cleanup error during teacher delete:', cleanupError);
+        }
+      }
+      return res.json({ message: 'Teacher deleted successfully' });
     }
 
     const teacher = await Teacher.findOneAndDelete({
@@ -325,6 +389,9 @@ exports.deleteTeacher = async (req, res) => {
 
     res.json({ message: 'Teacher deleted successfully' });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -333,6 +400,18 @@ exports.deleteTeacher = async (req, res) => {
 exports.assignSubject = async (req, res) => {
   try {
     const { subjectId } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const teacher = await mysqlTeachers.assignSubject({
+        schoolId: req.user.schoolId,
+        teacherId: req.params.id,
+        subjectId,
+      });
+      if (!teacher) {
+        return res.status(404).json({ message: 'Teacher not found' });
+      }
+      return res.json({ message: 'Subject assigned successfully', teacher });
+    }
 
     const teacher = await Teacher.findOneAndUpdate(
       { _id: req.params.id, schoolId: req.user.schoolId },
@@ -349,6 +428,9 @@ exports.assignSubject = async (req, res) => {
       teacher,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -357,6 +439,18 @@ exports.assignSubject = async (req, res) => {
 exports.assignClass = async (req, res) => {
   try {
     const { classId } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const teacher = await mysqlTeachers.assignClass({
+        schoolId: req.user.schoolId,
+        teacherId: req.params.id,
+        classId,
+      });
+      if (!teacher) {
+        return res.status(404).json({ message: 'Teacher not found' });
+      }
+      return res.json({ message: 'Class assigned successfully', teacher });
+    }
 
     const teacher = await Teacher.findOneAndUpdate(
       { _id: req.params.id, schoolId: req.user.schoolId },
@@ -373,6 +467,9 @@ exports.assignClass = async (req, res) => {
       teacher,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -381,6 +478,19 @@ exports.assignClass = async (req, res) => {
 exports.makeClassTeacher = async (req, res) => {
   try {
     const { classId } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const teacher = await mysqlTeachers.makeClassTeacher({
+        schoolId: req.user.schoolId,
+        teacherId: req.params.id,
+        classId,
+        adminId: req.user.userId,
+      });
+      if (!teacher) {
+        return res.status(404).json({ message: 'Teacher not found' });
+      }
+      return res.json({ message: 'Class teacher assigned successfully', teacher });
+    }
 
     const teacher = await Teacher.findOneAndUpdate(
       { _id: req.params.id, schoolId: req.user.schoolId },
@@ -400,6 +510,9 @@ exports.makeClassTeacher = async (req, res) => {
       teacher,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };

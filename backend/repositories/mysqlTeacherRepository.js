@@ -241,6 +241,321 @@ const listTeachers = async ({ schoolId, page, limit, search }) => {
   };
 };
 
+const getTeacherById = async ({ schoolId, teacherId }) => {
+  const [rows] = await getMysqlPool().execute(
+    `SELECT * FROM teachers
+     WHERE id = ? AND school_id = ? AND soft_delete = FALSE LIMIT 1`,
+    [teacherId, schoolId]
+  );
+  const [teacher] = await loadTeacherDetails(rows);
+  return teacher || null;
+};
+
+const updateTeacher = async ({ schoolId, teacherId, adminId, data }) => {
+  const connection = await getMysqlPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [existingRows] = await connection.execute(
+      `SELECT class_teacher_of FROM teachers
+       WHERE id = ? AND school_id = ? AND soft_delete = FALSE LIMIT 1`,
+      [teacherId, schoolId]
+    );
+    if (!existingRows.length) {
+      const error = new Error('Teacher not found');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const valuesByColumn = {};
+    for (const [field, column] of Object.entries(fieldColumns)) {
+      if (['schoolCode', 'schoolName', 'createdBy', 'createdByModel', 'updatedBy', 'updatedByModel',
+        'softDelete', 'role'].includes(field)) continue;
+      if (data[field] === undefined || data[field] === null) continue;
+      const value = data[field];
+      valuesByColumn[column] = ['salary_details', 'documents'].includes(column)
+        ? JSON.stringify(value)
+        : value === '' ? null : value;
+    }
+
+    if (data.classTeacherStandard && data.classTeacherDivision) {
+      const [classes] = await connection.execute(
+        `SELECT id FROM classes WHERE school_id = ? AND standard = ? AND division = ? LIMIT 1`,
+        [schoolId, String(data.classTeacherStandard).trim(), String(data.classTeacherDivision).trim()]
+      );
+      if (!classes.length) {
+        const error = new Error('Selected class was not found in this school');
+        error.statusCode = 404;
+        throw error;
+      }
+      valuesByColumn.class_teacher_of = classes[0].id;
+      valuesByColumn.is_class_teacher = true;
+    } else if (data.isClassTeacher === false) {
+      valuesByColumn.class_teacher_of = null;
+      valuesByColumn.is_class_teacher = false;
+    }
+
+    if (valuesByColumn.class_teacher_of) {
+      const [classes] = await connection.execute(
+        'SELECT id FROM classes WHERE id = ? AND school_id = ? LIMIT 1',
+        [valuesByColumn.class_teacher_of, schoolId]
+      );
+      if (!classes.length) {
+        const error = new Error('Selected class was not found in this school');
+        error.statusCode = 404;
+        throw error;
+      }
+    }
+
+    if (data.subjectIds !== undefined) {
+      const subjectIds = [...new Set(data.subjectIds || [])];
+      if (subjectIds.length > 0) {
+        const [subjects] = await connection.execute(
+          `SELECT id FROM subjects WHERE school_id = ?
+           AND id IN (${subjectIds.map(() => '?').join(', ')})`,
+          [schoolId, ...subjectIds]
+        );
+        if (subjects.length !== subjectIds.length) {
+          const error = new Error('A selected subject was not found in this school');
+          error.statusCode = 400;
+          throw error;
+        }
+      }
+      await connection.execute('DELETE FROM teacher_subjects WHERE teacher_id = ?', [teacherId]);
+      for (const subjectId of subjectIds) {
+        await connection.execute(
+          'INSERT INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)',
+          [teacherId, subjectId]
+        );
+      }
+    }
+
+    if (data.classIds !== undefined) {
+      const classIds = [...new Set(data.classIds || [])];
+      if (classIds.length > 0) {
+        const [classes] = await connection.execute(
+          `SELECT id FROM classes WHERE school_id = ?
+           AND id IN (${classIds.map(() => '?').join(', ')})`,
+          [schoolId, ...classIds]
+        );
+        if (classes.length !== classIds.length) {
+          const error = new Error('A selected class was not found in this school');
+          error.statusCode = 400;
+          throw error;
+        }
+      }
+      await connection.execute('DELETE FROM teacher_classes WHERE teacher_id = ?', [teacherId]);
+      for (const classId of classIds) {
+        await connection.execute(
+          'INSERT INTO teacher_classes (teacher_id, class_id) VALUES (?, ?)',
+          [teacherId, classId]
+        );
+      }
+    }
+
+    if (data.qualifications !== undefined) {
+      await connection.execute('DELETE FROM teacher_qualifications WHERE teacher_id = ?', [teacherId]);
+      for (const qualification of data.qualifications || []) {
+        if (!qualification.university) continue;
+        await connection.execute(
+          `INSERT INTO teacher_qualifications
+            (teacher_id, degree, university, year, percentage_cgpa)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            teacherId,
+            qualification.degree || null,
+            qualification.university,
+            qualification.year || null,
+            qualification.percentageCGPA || null,
+          ]
+        );
+      }
+    }
+
+    if (Array.isArray(data.assignedSubjectStandards)) {
+      await connection.execute(
+        'DELETE FROM teacher_assigned_standards WHERE teacher_id = ?',
+        [teacherId]
+      );
+      for (const assignment of data.assignedSubjectStandards) {
+        const [subjects] = await connection.execute(
+          'SELECT id FROM subjects WHERE id = ? AND school_id = ? LIMIT 1',
+          [assignment.subjectId, schoolId]
+        );
+        if (!subjects.length) {
+          const error = new Error('A selected subject was not found in this school');
+          error.statusCode = 400;
+          throw error;
+        }
+        for (const standard of assignment.standards || []) {
+          await connection.execute(
+            `INSERT INTO teacher_assigned_standards (teacher_id, subject_id, standard)
+             VALUES (?, ?, ?)`,
+            [teacherId, assignment.subjectId, String(standard).trim()]
+          );
+        }
+      }
+    }
+
+    const oldClassId = existingRows[0].class_teacher_of;
+    if (oldClassId && oldClassId !== valuesByColumn.class_teacher_of) {
+      await connection.execute(
+        `UPDATE classes SET class_teacher_id = NULL
+         WHERE id = ? AND school_id = ? AND class_teacher_id = ?`,
+        [oldClassId, schoolId, teacherId]
+      );
+    }
+    if (valuesByColumn.class_teacher_of) {
+      await connection.execute(
+        `UPDATE classes SET class_teacher_id = ?, updated_at = CURRENT_TIMESTAMP(3)
+         WHERE id = ? AND school_id = ?`,
+        [teacherId, valuesByColumn.class_teacher_of, schoolId]
+      );
+    }
+
+    valuesByColumn.updated_by = adminId || null;
+    valuesByColumn.updated_by_model = 'User';
+    valuesByColumn.updated_at = new Date();
+    const columns = Object.keys(valuesByColumn);
+    if (columns.length > 0) {
+      await connection.execute(
+        `UPDATE teachers SET ${columns.map((column) => `\`${column}\` = ?`).join(', ')}
+         WHERE id = ? AND school_id = ?`,
+        [...columns.map((column) => valuesByColumn[column]), teacherId, schoolId]
+      );
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') {
+      error.statusCode = 409;
+      error.message = 'Teacher email or employee ID already exists';
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return getTeacherById({ schoolId, teacherId });
+};
+
+const deleteTeacher = async ({ schoolId, teacherId }) => {
+  const connection = await getMysqlPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [teachers] = await connection.execute(
+      `SELECT id, class_teacher_of FROM teachers
+       WHERE id = ? AND school_id = ? AND soft_delete = FALSE LIMIT 1`,
+      [teacherId, schoolId]
+    );
+    if (!teachers.length) {
+      const error = new Error('Teacher not found');
+      error.statusCode = 404;
+      throw error;
+    }
+    await connection.execute(
+      `UPDATE teachers SET soft_delete = TRUE, is_active = FALSE,
+       class_teacher_of = NULL, is_class_teacher = FALSE, updated_at = CURRENT_TIMESTAMP(3)
+       WHERE id = ? AND school_id = ?`,
+      [teacherId, schoolId]
+    );
+    await connection.execute(
+      `UPDATE classes SET class_teacher_id = NULL, updated_at = CURRENT_TIMESTAMP(3)
+       WHERE class_teacher_id = ? AND school_id = ?`,
+      [teacherId, schoolId]
+    );
+    await connection.commit();
+    return teachers[0];
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
+const assignSubject = async ({ schoolId, teacherId, subjectId }) => {
+  const connection = await getMysqlPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[teacherRows], [subjectRows]] = await Promise.all([
+      connection.execute(
+        'SELECT id FROM teachers WHERE id = ? AND school_id = ? AND soft_delete = FALSE LIMIT 1',
+        [teacherId, schoolId]
+      ),
+      connection.execute(
+        'SELECT id FROM subjects WHERE id = ? AND school_id = ? LIMIT 1',
+        [subjectId, schoolId]
+      ),
+    ]);
+    if (!teacherRows.length) {
+      const error = new Error('Teacher not found');
+      error.statusCode = 404;
+      throw error;
+    }
+    if (!subjectRows.length) {
+      const error = new Error('Subject not found in this school');
+      error.statusCode = 404;
+      throw error;
+    }
+    await connection.execute(
+      'INSERT IGNORE INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)',
+      [teacherId, subjectId]
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return getTeacherById({ schoolId, teacherId });
+};
+
+const assignClass = async ({ schoolId, teacherId, classId }) => {
+  const connection = await getMysqlPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[teacherRows], [classRows]] = await Promise.all([
+      connection.execute(
+        'SELECT id FROM teachers WHERE id = ? AND school_id = ? AND soft_delete = FALSE LIMIT 1',
+        [teacherId, schoolId]
+      ),
+      connection.execute(
+        'SELECT id FROM classes WHERE id = ? AND school_id = ? LIMIT 1',
+        [classId, schoolId]
+      ),
+    ]);
+    if (!teacherRows.length) {
+      const error = new Error('Teacher not found');
+      error.statusCode = 404;
+      throw error;
+    }
+    if (!classRows.length) {
+      const error = new Error('Class not found in this school');
+      error.statusCode = 404;
+      throw error;
+    }
+    await connection.execute(
+      'INSERT IGNORE INTO teacher_classes (teacher_id, class_id) VALUES (?, ?)',
+      [teacherId, classId]
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return getTeacherById({ schoolId, teacherId });
+};
+
+const makeClassTeacher = async ({ schoolId, teacherId, classId, adminId }) =>
+  updateTeacher({
+    schoolId,
+    teacherId,
+    adminId,
+    data: { classTeacherOf: classId, isClassTeacher: true },
+  });
+
 const createTeacher = async ({ schoolId, adminId, data }) => {
   if (!data.name || !data.email || !data.password) {
     const error = new Error('Name, email, and password are required');
@@ -421,4 +736,13 @@ const createTeacher = async ({ schoolId, adminId, data }) => {
   return teacher || null;
 };
 
-module.exports = { createTeacher, listTeachers };
+module.exports = {
+  assignClass,
+  assignSubject,
+  createTeacher,
+  deleteTeacher,
+  getTeacherById,
+  listTeachers,
+  makeClassTeacher,
+  updateTeacher,
+};
