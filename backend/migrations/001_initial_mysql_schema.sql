@@ -659,3 +659,7 @@ CREATE TABLE IF NOT EXISTS homework_submissions (
   CONSTRAINT fk_homework_submissions_student FOREIGN KEY (student_id) REFERENCES students(id),
   KEY ix_homework_submissions_student (student_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO schema_migrations (version, applied_at)
+VALUES ('001_initial_mysql_schema', CURRENT_TIMESTAMP(3))
+ON DUPLICATE KEY UPDATE applied_at = CURRENT_TIMESTAMP(3);

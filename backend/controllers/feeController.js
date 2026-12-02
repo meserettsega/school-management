@@ -6,10 +6,16 @@ const Class = require('../models/Class');
 // Get Fee Structures
 exports.getFeeStructures = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listFeeStructures } = require('../repositories/mysqlDashboardRepository');
+      const structures = await listFeeStructures(req.user.schoolId);
+      return res.json({ structures });
+    }
+
     const structures = await FeeStructure.find({ schoolId: req.user.schoolId }).sort({ createdAt: -1 });
     res.json({ structures });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -18,6 +24,24 @@ exports.setFeeStructure = async (req, res) => {
   try {
     const { standard, totalAmount, totalMonths = 12, totalInstallments = 4, academicYear = '' } = req.body;
     const qAmount = Math.round((totalAmount / totalInstallments) * 100) / 100;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      if (!standard || !Number.isFinite(Number(totalAmount)) ||
+        !Number.isInteger(Number(totalInstallments)) || Number(totalInstallments) < 1) {
+        return res.status(400).json({ message: 'A standard, valid total amount, and positive installment count are required' });
+      }
+      const { setFeeStructure: saveMysqlFeeStructure } = require('../repositories/mysqlFeeRepository');
+      const structure = await saveMysqlFeeStructure({
+        schoolId: req.user.schoolId,
+        standard,
+        totalAmount: Number(totalAmount),
+        totalMonths: Number(totalMonths),
+        totalInstallments: Number(totalInstallments),
+        academicYear,
+        installmentAmount: qAmount,
+      });
+      return res.status(200).json({ message: 'Fee structure configured successfully', structure });
+    }
 
     let structure = await FeeStructure.findOne({ schoolId: req.user.schoolId, standard });
     if (structure) {
@@ -65,7 +89,7 @@ exports.setFeeStructure = async (req, res) => {
 
     res.status(200).json({ message: 'Fee structure configured successfully', structure });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -73,6 +97,13 @@ exports.setFeeStructure = async (req, res) => {
 exports.deleteFeeStructure = async (req, res) => {
   try {
     const { standard } = req.params;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { deleteFeeStructure: removeMysqlFeeStructure } = require('../repositories/mysqlFeeRepository');
+      await removeMysqlFeeStructure({ schoolId: req.user.schoolId, standard });
+      return res.json({ message: 'Fee structure deleted successfully' });
+    }
+
     await FeeStructure.findOneAndDelete({ schoolId: req.user.schoolId, standard });
 
     const mappedClasses = await Class.find({ schoolId: req.user.schoolId, standard });
@@ -83,7 +114,7 @@ exports.deleteFeeStructure = async (req, res) => {
 
     res.json({ message: 'Fee structure deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -91,6 +122,16 @@ exports.deleteFeeStructure = async (req, res) => {
 exports.getStudentFeesByStandard = async (req, res) => {
   try {
     const { standard } = req.params;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listStudentFeesByStandard } = require('../repositories/mysqlDashboardRepository');
+      const fees = await listStudentFeesByStandard({
+        schoolId: req.user.schoolId,
+        standard,
+      });
+      return res.json({ fees });
+    }
+
     const mappedClasses = await Class.find({ schoolId: req.user.schoolId, standard });
     const classIds = mappedClasses.map(c => c._id);
 
@@ -100,7 +141,7 @@ exports.getStudentFeesByStandard = async (req, res) => {
 
     res.json({ fees });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -109,6 +150,17 @@ exports.toggleQuarterPaymentStatus = async (req, res) => {
   try {
     const { studentFeeId } = req.params;
     const { quarter } = req.body; // can be 'q1', 'q2', 'q3', 'q4' OR a number like 1, 2, 3...
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { updateInstallment } = require('../repositories/mysqlFeeRepository');
+      const result = await updateInstallment({
+        schoolId: req.user.schoolId,
+        feeId: studentFeeId,
+        quarter,
+        action: 'toggle',
+      });
+      return res.json({ message: 'Payment status updated successfully', fee: result.fee });
+    }
 
     const fee = await StudentFee.findOne({ _id: studentFeeId, schoolId: req.user.schoolId });
     if (!fee) {
@@ -172,13 +224,25 @@ exports.toggleQuarterPaymentStatus = async (req, res) => {
 
     res.json({ message: 'Payment status updated successfully', fee: updatedFee });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Get logged-in student's fee record and standard structure
 exports.getStudentOwnFee = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { getStudentOwnFee: getMysqlStudentFee } = require('../repositories/mysqlFeeRepository');
+      const result = await getMysqlStudentFee({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+      });
+      if (!result) {
+        return res.status(404).json({ message: 'No fee record found. Please verify that a Class and Fee Structure are configured for you.' });
+      }
+      return res.json(result);
+    }
+
     const fee = await StudentFee.findOne({ studentId: req.user.userId, schoolId: req.user.schoolId })
       .populate('classId', 'standard division');
     
@@ -207,7 +271,7 @@ exports.getStudentOwnFee = async (req, res) => {
     const structure = await FeeStructure.findOne({ schoolId: req.user.schoolId, standard: fee.classId?.standard });
     res.json({ fee, structure });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -215,6 +279,18 @@ exports.getStudentOwnFee = async (req, res) => {
 exports.payQuarterFee = async (req, res) => {
   try {
     const { quarter } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { updateInstallment } = require('../repositories/mysqlFeeRepository');
+      const result = await updateInstallment({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        quarter,
+        action: 'pay',
+      });
+      return res.json({ message: 'Payment successful', fee: result.fee, structure: result.structure });
+    }
+
     const studentFee = await StudentFee.findOne({ studentId: req.user.userId, schoolId: req.user.schoolId })
       .populate('classId', 'standard division');
     if (!studentFee) {
@@ -257,13 +333,26 @@ exports.payQuarterFee = async (req, res) => {
     const structure = await FeeStructure.findOne({ schoolId: req.user.schoolId, standard: studentFee.classId?.standard });
     res.json({ message: `Payment successful`, fee: studentFee, structure });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Pay student full fee
 exports.payFullFee = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { payFullFee: payMysqlFullFee } = require('../repositories/mysqlFeeRepository');
+      const result = await payMysqlFullFee({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+      });
+      return res.json({
+        message: 'Full fees payment successful',
+        fee: result.fee,
+        structure: result.structure,
+      });
+    }
+
     const studentFee = await StudentFee.findOne({ studentId: req.user.userId, schoolId: req.user.schoolId })
       .populate('classId', 'standard division');
     if (!studentFee) {
@@ -297,6 +386,6 @@ exports.payFullFee = async (req, res) => {
     await studentFee.save();
     res.json({ message: 'Full fees payment successful', fee: studentFee, structure });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };

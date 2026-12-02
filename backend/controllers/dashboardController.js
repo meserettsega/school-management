@@ -12,11 +12,24 @@ const FeeStructure = require('../models/FeeStructure');
 const Timetable = require('../models/Timetable');
 const Homework = require('../models/Homework');
 const mongoose = require('mongoose');
+const {
+  getAdminStats: getMysqlAdminStats,
+  getAnalytics: getMysqlAnalytics,
+  getStudentStats: getMysqlStudentStats,
+  getTeacherStats: getMysqlTeacherStats,
+} = require('../repositories/mysqlDashboardStatsRepository');
+
+const sendDatabaseError = (res, error) =>
+  res.status(error.statusCode || 500).json({ message: error.message });
 
 // Get Admin Dashboard Stats
 exports.getAdminStats = async (req, res) => {
   try {
     const schoolId = req.user.schoolId;
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await getMysqlAdminStats(schoolId));
+    }
+
     const schoolObjectId = new mongoose.Types.ObjectId(schoolId);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -161,6 +174,7 @@ exports.getAdminStats = async (req, res) => {
       feeSummary,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -170,6 +184,12 @@ exports.getTeacherStats = async (req, res) => {
   try {
     const schoolId = req.user.schoolId;
     const teacherId = req.user.userId;
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await getMysqlTeacherStats({ schoolId, teacherId });
+      if (!result) return res.status(404).json({ message: 'Teacher not found' });
+      return res.json(result);
+    }
+
     const teacher = await Teacher.findOne({ _id: teacherId, schoolId })
       .populate('classTeacherOf', 'standard division')
       .populate('subjectClassAssignments.subjectId', 'name code')
@@ -298,6 +318,7 @@ exports.getTeacherStats = async (req, res) => {
       teacherStatus: teacher.employeeStatus || (teacher.isActive ? 'Active' : 'Inactive'),
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -307,6 +328,11 @@ exports.getStudentStats = async (req, res) => {
   try {
     const schoolId = req.user.schoolId;
     const studentId = req.user.userId;
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await getMysqlStudentStats({ schoolId, studentId });
+      if (!result) return res.status(404).json({ message: 'Student not found' });
+      return res.json(result);
+    }
 
     const student = await Student.findById(studentId);
 
@@ -357,6 +383,7 @@ exports.getStudentStats = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -365,6 +392,9 @@ exports.getStudentStats = async (req, res) => {
 exports.getAnalytics = async (req, res) => {
   try {
     const schoolId = req.user.schoolId;
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await getMysqlAnalytics(schoolId));
+    }
 
     // Student performance over time
     const marks = await Marks.find({ schoolId })
@@ -387,6 +417,7 @@ exports.getAnalytics = async (req, res) => {
       complaints,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };

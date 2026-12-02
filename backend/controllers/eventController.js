@@ -5,6 +5,17 @@ exports.createEvent = async (req, res) => {
   try {
     const { name, description, eventType, startDate, endDate, location, isHoliday } = req.body;
 
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { createEvent } = require('../repositories/mysqlEventRepository');
+      const event = await createEvent({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        role: req.user.role,
+        data: { ...req.body, name, description, eventType, startDate, endDate, location, isHoliday },
+      });
+      return res.status(201).json({ message: 'Event created successfully', event });
+    }
+
     const event = await Event.create({
       schoolId: req.user.schoolId,
       name,
@@ -23,7 +34,7 @@ exports.createEvent = async (req, res) => {
       event,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -31,6 +42,19 @@ exports.createEvent = async (req, res) => {
 exports.getAllEvents = async (req, res) => {
   try {
     const { eventType, page = 1, limit = 10, upcoming = false } = req.query;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listEvents } = require('../repositories/mysqlEventRepository');
+      const result = await listEvents({
+        schoolId: req.user.schoolId,
+        eventType,
+        page,
+        limit,
+        upcoming,
+      });
+      return res.json(result);
+    }
+
     let query = { schoolId: req.user.schoolId };
 
     if (eventType) query.eventType = eventType;
@@ -52,13 +76,23 @@ exports.getAllEvents = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Get Event by ID
 exports.getEventById = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { getEventById } = require('../repositories/mysqlEventRepository');
+      const event = await getEventById({
+        schoolId: req.user.schoolId,
+        eventId: req.params.id,
+      });
+      if (!event) return res.status(404).json({ message: 'Event not found' });
+      return res.json({ event });
+    }
+
     const event = await Event.findOne({
       _id: req.params.id,
       schoolId: req.user.schoolId,
@@ -71,13 +105,24 @@ exports.getEventById = async (req, res) => {
 
     res.json({ event });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Update Event
 exports.updateEvent = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { updateEvent } = require('../repositories/mysqlEventRepository');
+      const event = await updateEvent({
+        schoolId: req.user.schoolId,
+        eventId: req.params.id,
+        updates: req.body,
+      });
+      if (!event) return res.status(404).json({ message: 'Event not found' });
+      return res.json({ message: 'Event updated successfully', event });
+    }
+
     const event = await Event.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -96,13 +141,23 @@ exports.updateEvent = async (req, res) => {
       event,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Delete Event
 exports.deleteEvent = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { deleteEvent } = require('../repositories/mysqlEventRepository');
+      const deleted = await deleteEvent({
+        schoolId: req.user.schoolId,
+        eventId: req.params.id,
+      });
+      if (!deleted) return res.status(404).json({ message: 'Event not found' });
+      return res.json({ message: 'Event deleted successfully' });
+    }
+
     const event = await Event.findOneAndDelete({
       _id: req.params.id,
       schoolId: req.user.schoolId,
@@ -114,7 +169,7 @@ exports.deleteEvent = async (req, res) => {
 
     res.json({ message: 'Event deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -126,6 +181,16 @@ exports.getCalendarEvents = async (req, res) => {
     const startDate = new Date(year, month - 1, 1);
     const endDate = new Date(year, month, 0);
 
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listCalendarEvents } = require('../repositories/mysqlEventRepository');
+      const events = await listCalendarEvents({
+        schoolId: req.user.schoolId,
+        startDate,
+        endDate,
+      });
+      return res.json({ events });
+    }
+
     const events = await Event.find({
       schoolId: req.user.schoolId,
       startDate: { $lte: endDate },
@@ -134,6 +199,6 @@ exports.getCalendarEvents = async (req, res) => {
 
     res.json({ events });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };

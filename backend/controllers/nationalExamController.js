@@ -5,6 +5,7 @@ const NationalQuestion = require('../models/NationalQuestion');
 const NationalResource = require('../models/NationalResource');
 const Student = require('../models/Student');
 const Teacher = require('../models/Teacher');
+const mysqlNationalExamRepository = require('../repositories/mysqlNationalExamRepository');
 
 const publicQuestion = (question, index) => ({
   _id: question._id,
@@ -117,6 +118,17 @@ const getStudentExam = async (req, examId) => {
 
 exports.listExams = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await mysqlNationalExamRepository.listExams({
+        schoolId: req.user.schoolId,
+        role: req.user.role,
+        studentId: req.user.userId,
+        grade: req.query.grade,
+      });
+      if (result.studentNotFound) return res.status(404).json({ message: 'Student not found' });
+      return res.json(result);
+    }
+
     const query = { schoolId: req.user.schoolId };
     if (req.user.role === 'student') {
       const student = await Student.findOne({ _id: req.user.userId, schoolId: req.user.schoolId }).populate('classId', 'standard');
@@ -206,8 +218,49 @@ exports.createExam = async (req, res) => {
       }
     }
 
-    if (req.user.role === 'teacher' && !(await canTeachGrade(req.user.userId, req.user.schoolId, grade))) {
+    if (req.user.role === 'teacher' && process.env.DB_ENGINE === 'mysql'
+        && !(await mysqlNationalExamRepository.canTeachGrade({
+          schoolId: req.user.schoolId,
+          teacherId: req.user.userId,
+          grade,
+        }))) {
       return res.status(403).json({ message: 'You can only publish practice exams for grades assigned to you' });
+    }
+    if (req.user.role === 'teacher' && process.env.DB_ENGINE !== 'mysql'
+        && !(await canTeachGrade(req.user.userId, req.user.schoolId, grade))) {
+      return res.status(403).json({ message: 'You can only publish practice exams for grades assigned to you' });
+    }
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const exam = await mysqlNationalExamRepository.createExam({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        role: req.user.role,
+        data: {
+          title: title?.trim(),
+          description,
+          grade: String(grade),
+          subject: subject?.trim(),
+          durationMinutes: Number(durationMinutes),
+          attemptsAllowed: Math.max(0, Number(attemptsAllowed) || 0),
+          availableFrom,
+          availableUntil,
+          questions: questions.map(question => ({
+            ...question,
+            prompt: question.prompt.trim(),
+            options: question.options.map(option => String(option).trim()),
+            correctOption: Number(question.correctOption),
+            points: Math.max(1, Number(question.points) || 1),
+          })),
+          resources: resources.map(resource => ({
+            title: String(resource.title || '').trim(),
+            url: String(resource.url || '').trim(),
+            type: resource.type || 'other',
+          })),
+          status: status === 'published' ? 'published' : 'draft',
+        },
+      });
+      return res.status(201).json({ exam: { ...exam, questionCount: exam.questions.length } });
     }
 
     const exam = await NationalExam.create({
@@ -244,6 +297,26 @@ exports.createExam = async (req, res) => {
 
 exports.updateStatus = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const exam = await mysqlNationalExamRepository.getExamById({
+        schoolId: req.user.schoolId,
+        examId: req.params.examId,
+      });
+      if (!mysqlNationalExamRepository.verifyManager(req, exam)) {
+        return res.status(404).json({ message: 'Practice exam not found' });
+      }
+      if (!['draft', 'published'].includes(req.body.status)) {
+        return res.status(400).json({ message: 'Status must be draft or published' });
+      }
+      const updatedExam = await mysqlNationalExamRepository.updateStatus({
+        schoolId: req.user.schoolId,
+        examId: req.params.examId,
+        status: req.body.status,
+      });
+      if (!updatedExam) return res.status(404).json({ message: 'Practice exam not found' });
+      return res.json({ exam: updatedExam });
+    }
+
     const exam = await NationalExam.findOne({ _id: req.params.examId, schoolId: req.user.schoolId });
     if (!(await verifyManager(req, exam))) return res.status(404).json({ message: 'Practice exam not found' });
     if (!['draft', 'published'].includes(req.body.status)) {
@@ -260,6 +333,22 @@ exports.updateStatus = async (req, res) => {
 
 exports.deleteExam = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const exam = await mysqlNationalExamRepository.getExamById({
+        schoolId: req.user.schoolId,
+        examId: req.params.examId,
+      });
+      if (!mysqlNationalExamRepository.verifyManager(req, exam)) {
+        return res.status(404).json({ message: 'Practice exam not found' });
+      }
+      const deleted = await mysqlNationalExamRepository.deleteExam({
+        schoolId: req.user.schoolId,
+        examId: req.params.examId,
+      });
+      if (!deleted) return res.status(404).json({ message: 'Practice exam not found' });
+      return res.json({ message: 'Practice exam and attempts deleted' });
+    }
+
     const exam = await NationalExam.findOne({ _id: req.params.examId, schoolId: req.user.schoolId });
     if (!(await verifyManager(req, exam))) return res.status(404).json({ message: 'Practice exam not found' });
     await Promise.all([
@@ -274,6 +363,16 @@ exports.deleteExam = async (req, res) => {
 
 exports.getExamForStudent = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await mysqlNationalExamRepository.getExamForStudent({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        examId: req.params.examId,
+      });
+      if (result.error) return res.status(result.error.status).json({ message: result.error.message });
+      return res.json({ exam: publicExam(result.exam) });
+    }
+
     const { error, exam } = await getStudentExam(req, req.params.examId);
     if (error) return res.status(error.status).json({ message: error.message });
     res.json({ exam: publicExam(exam) });
@@ -284,6 +383,32 @@ exports.getExamForStudent = async (req, res) => {
 
 exports.startAttempt = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await mysqlNationalExamRepository.getExamForStudent({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        examId: req.params.examId,
+      });
+      if (result.error) return res.status(result.error.status).json({ message: result.error.message });
+      const { exam } = result;
+      const now = new Date();
+      if (exam.availableFrom && now < new Date(exam.availableFrom)) {
+        return res.status(403).json({ message: 'This practice exam is not open yet' });
+      }
+      if (exam.availableUntil && now > new Date(exam.availableUntil)) {
+        return res.status(403).json({ message: 'This practice exam has closed' });
+      }
+      const attempt = await mysqlNationalExamRepository.startAttempt({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        examId: exam._id,
+        durationMinutes: exam.durationMinutes,
+        attemptsAllowed: exam.attemptsAllowed,
+      });
+      if (attempt.error) return res.status(attempt.error.status).json({ message: attempt.error.message });
+      return res.status(201).json({ attempt, exam: publicExam(exam) });
+    }
+
     const { error, exam, student } = await getStudentExam(req, req.params.examId);
     if (error) return res.status(error.status).json({ message: error.message });
 
@@ -316,6 +441,21 @@ exports.startAttempt = async (req, res) => {
 
 exports.getAttempt = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await mysqlNationalExamRepository.getAttempt({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        attemptId: req.params.attemptId,
+      });
+      if (!result) return res.status(404).json({ message: 'Exam attempt not found' });
+      if (!result.exam) return res.status(404).json({ message: 'Practice exam not found' });
+      const response = { attempt: result.attempt, exam: publicExam(result.exam) };
+      if (result.attempt.status === 'submitted') {
+        response.review = gradeAttempt(result.exam, result.attempt.answers);
+      }
+      return res.json(response);
+    }
+
     const attempt = await NationalExamAttempt.findOne({
       _id: req.params.attemptId,
       studentId: req.user.userId,
@@ -338,6 +478,31 @@ exports.getAttempt = async (req, res) => {
 
 exports.saveAnswers = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const current = await mysqlNationalExamRepository.getAttempt({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        attemptId: req.params.attemptId,
+      });
+      if (!current || current.attempt.status !== 'in-progress') {
+        return res.status(404).json({ message: 'Active exam attempt not found' });
+      }
+      if (new Date() >= new Date(current.attempt.expiresAt)) {
+        return res.status(410).json({ message: 'Time is up. Submit your answers now.' });
+      }
+      if (!current.exam) return res.status(404).json({ message: 'Practice exam not found' });
+      const answers = normalizeAnswers(req.body.answers, current.exam.questions);
+      if (!answers) return res.status(400).json({ message: 'Answer data is invalid' });
+      const result = await mysqlNationalExamRepository.saveAnswers({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        attemptId: req.params.attemptId,
+        answers,
+      });
+      if (result.error) return res.status(result.error.status).json({ message: result.error.message });
+      return res.json(result);
+    }
+
     const attempt = await NationalExamAttempt.findOne({
       _id: req.params.attemptId,
       studentId: req.user.userId,
@@ -362,6 +527,37 @@ exports.saveAnswers = async (req, res) => {
 
 exports.submitAttempt = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const current = await mysqlNationalExamRepository.getAttempt({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        attemptId: req.params.attemptId,
+      });
+      if (!current || current.attempt.status !== 'in-progress') {
+        return res.status(404).json({ message: 'Active exam attempt not found' });
+      }
+      if (!current.exam) return res.status(404).json({ message: 'Practice exam not found' });
+      let answers;
+      if (req.body.answers) {
+        answers = normalizeAnswers(req.body.answers, current.exam.questions);
+        if (!answers) return res.status(400).json({ message: 'Answer data is invalid' });
+      }
+      const submitted = await mysqlNationalExamRepository.submitAttempt({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        attemptId: req.params.attemptId,
+        answers,
+      });
+      if (submitted.error) {
+        return res.status(submitted.error.status).json({ message: submitted.error.message });
+      }
+      return res.json({
+        attempt: submitted.attempt,
+        exam: publicExam(submitted.exam),
+        review: submitted.review,
+      });
+    }
+
     const attempt = await NationalExamAttempt.findOne({
       _id: req.params.attemptId,
       studentId: req.user.userId,
@@ -424,6 +620,16 @@ const validateBankQuestion = question => {
 
 exports.listQuestionBank = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await mysqlNationalExamRepository.listQuestionBank({
+        schoolId: req.user.schoolId,
+        grade: req.query.grade,
+        subject: req.query.subject?.trim(),
+        search: req.query.search?.trim(),
+        user: req.user,
+      }));
+    }
+
     const query = { schoolId: req.user.schoolId };
     if (['6', '8', '12'].includes(String(req.query.grade))) query.grade = String(req.query.grade);
     if (req.query.subject?.trim()) query.subject = req.query.subject.trim();
@@ -450,8 +656,40 @@ exports.createBankQuestion = async (req, res) => {
   try {
     const validationError = validateBankQuestion(req.body);
     if (validationError) return res.status(400).json({ message: validationError });
-    if (req.user.role === 'teacher' && !(await canTeachGrade(req.user.userId, req.user.schoolId, req.body.grade))) {
+    if (req.user.role === 'teacher' && process.env.DB_ENGINE === 'mysql'
+        && !(await mysqlNationalExamRepository.canTeachGrade({
+          schoolId: req.user.schoolId,
+          teacherId: req.user.userId,
+          grade: req.body.grade,
+        }))) {
       return res.status(403).json({ message: 'You can only add questions for grades assigned to you' });
+    }
+    if (req.user.role === 'teacher' && process.env.DB_ENGINE !== 'mysql'
+        && !(await canTeachGrade(req.user.userId, req.user.schoolId, req.body.grade))) {
+      return res.status(403).json({ message: 'You can only add questions for grades assigned to you' });
+    }
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const question = await mysqlNationalExamRepository.createBankQuestion({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        role: req.user.role,
+        data: {
+          ...req.body,
+          grade: String(req.body.grade),
+          subject: req.body.subject.trim(),
+          topic: req.body.topic?.trim() || '',
+          difficulty: ['Foundation', 'Standard', 'Advanced'].includes(req.body.difficulty)
+            ? req.body.difficulty
+            : 'Standard',
+          prompt: req.body.prompt.trim(),
+          options: req.body.options.map(option => String(option).trim()),
+          correctOption: Number(req.body.correctOption),
+          explanation: req.body.explanation?.trim() || '',
+          points: Math.max(1, Number(req.body.points) || 1),
+        },
+      });
+      return res.status(201).json({ question });
     }
 
     const question = await NationalQuestion.create({
@@ -476,6 +714,46 @@ exports.createBankQuestion = async (req, res) => {
 
 exports.updateBankQuestion = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const question = await mysqlNationalExamRepository.loadBankQuestion({
+        schoolId: req.user.schoolId,
+        questionId: req.params.questionId,
+      });
+      if (!verifyQuestionManager(req, question)) {
+        return res.status(404).json({ message: 'Question not found' });
+      }
+      const mergedQuestion = { ...question, ...req.body };
+      const validationError = validateBankQuestion(mergedQuestion);
+      if (validationError) return res.status(400).json({ message: validationError });
+      const grade = req.body.grade ?? question.grade;
+      if (req.user.role === 'teacher' && !(await mysqlNationalExamRepository.canTeachGrade({
+        schoolId: req.user.schoolId,
+        teacherId: req.user.userId,
+        grade,
+      }))) {
+        return res.status(403).json({ message: 'You can only manage questions for grades assigned to you' });
+      }
+      const data = {};
+      for (const field of ['grade', 'subject', 'topic', 'difficulty', 'prompt', 'options', 'correctOption', 'explanation', 'points']) {
+        if (req.body[field] !== undefined) data[field] = req.body[field];
+      }
+      if (data.grade !== undefined) data.grade = String(data.grade);
+      if (data.subject !== undefined) data.subject = data.subject.trim();
+      if (data.topic !== undefined) data.topic = data.topic.trim();
+      if (data.prompt !== undefined) data.prompt = data.prompt.trim();
+      if (data.options !== undefined) data.options = data.options.map(option => String(option).trim());
+      if (data.correctOption !== undefined) data.correctOption = Number(data.correctOption);
+      if (data.points !== undefined) data.points = Math.max(1, Number(data.points) || 1);
+      const updatedQuestion = await mysqlNationalExamRepository.updateBankQuestion({
+        schoolId: req.user.schoolId,
+        questionId: req.params.questionId,
+        user: req.user,
+        data,
+      });
+      if (!updatedQuestion) return res.status(404).json({ message: 'Question not found' });
+      return res.json({ question: updatedQuestion });
+    }
+
     const question = await NationalQuestion.findOne({ _id: req.params.questionId, schoolId: req.user.schoolId });
     if (!verifyQuestionManager(req, question)) return res.status(404).json({ message: 'Question not found' });
 
@@ -502,6 +780,16 @@ exports.updateBankQuestion = async (req, res) => {
 
 exports.deleteBankQuestion = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const deleted = await mysqlNationalExamRepository.deleteBankQuestion({
+        schoolId: req.user.schoolId,
+        questionId: req.params.questionId,
+        user: req.user,
+      });
+      if (!deleted) return res.status(404).json({ message: 'Question not found' });
+      return res.json({ message: 'Question removed from the bank' });
+    }
+
     const question = await NationalQuestion.findOne({ _id: req.params.questionId, schoolId: req.user.schoolId });
     if (!verifyQuestionManager(req, question)) return res.status(404).json({ message: 'Question not found' });
     await question.deleteOne();
@@ -513,6 +801,26 @@ exports.deleteBankQuestion = async (req, res) => {
 
 exports.listResources = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      let grade;
+      if (req.user.role === 'student') {
+        grade = await mysqlNationalExamRepository.getStudentGrade({
+          schoolId: req.user.schoolId,
+          studentId: req.user.userId,
+        });
+        if (grade === undefined) return res.status(404).json({ message: 'Student not found' });
+        grade = String(grade || '');
+      } else if (['6', '8', '12'].includes(String(req.query.grade))) {
+        grade = String(req.query.grade);
+      }
+      return res.json(await mysqlNationalExamRepository.listResources({
+        schoolId: req.user.schoolId,
+        grade,
+        subject: req.query.subject?.trim(),
+        user: req.user,
+      }));
+    }
+
     const query = { schoolId: req.user.schoolId };
     if (req.user.role === 'student') {
       const student = await Student.findOne({ _id: req.user.userId, schoolId: req.user.schoolId }).populate('classId', 'standard');
@@ -545,8 +853,36 @@ exports.createResource = async (req, res) => {
     if (!['study-guide', 'question-paper', 'reference', 'other'].includes(type)) {
       return res.status(400).json({ message: 'Choose a valid resource type' });
     }
-    if (req.user.role === 'teacher' && !(await canTeachGrade(req.user.userId, req.user.schoolId, grade))) {
+    if (req.user.role === 'teacher' && process.env.DB_ENGINE === 'mysql'
+        && !(await mysqlNationalExamRepository.canTeachGrade({
+          schoolId: req.user.schoolId,
+          teacherId: req.user.userId,
+          grade,
+        }))) {
       return res.status(403).json({ message: 'You can only upload resources for grades assigned to you' });
+    }
+    if (req.user.role === 'teacher' && process.env.DB_ENGINE !== 'mysql'
+        && !(await canTeachGrade(req.user.userId, req.user.schoolId, grade))) {
+      return res.status(403).json({ message: 'You can only upload resources for grades assigned to you' });
+    }
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const resource = await mysqlNationalExamRepository.createResource({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        role: req.user.role,
+        data: {
+          title: title.trim(),
+          description,
+          grade: String(grade),
+          subject: subject.trim(),
+          topic: topic.trim(),
+          type,
+          url: url.trim(),
+          fileName,
+        },
+      });
+      return res.status(201).json({ resource });
     }
 
     const resource = await NationalResource.create({
@@ -570,6 +906,16 @@ exports.createResource = async (req, res) => {
 
 exports.deleteResource = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await mysqlNationalExamRepository.deleteResource({
+        schoolId: req.user.schoolId,
+        resourceId: req.params.resourceId,
+        user: req.user,
+      });
+      if (result.error) return res.status(result.error.status).json({ message: result.error.message });
+      return res.json({ message: 'Resource removed from the library' });
+    }
+
     const resource = await NationalResource.findOne({ _id: req.params.resourceId, schoolId: req.user.schoolId });
     if (!resource) return res.status(404).json({ message: 'Resource not found' });
     const isOwner = resource.createdByModel === 'Teacher' && resource.createdBy.toString() === req.user.userId.toString();

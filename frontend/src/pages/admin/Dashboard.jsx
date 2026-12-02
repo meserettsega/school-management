@@ -625,51 +625,48 @@ const AdminDashboard = () => {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const resClasses = await apiClient.get('/classes?limit=1000');
+      const [
+        resClasses,
+        resSubjects,
+        resTeachers,
+        resStudents,
+        resFamilies,
+        resProfile,
+        resExams,
+        resNotices,
+        resGrievances,
+        resFees,
+      ] = await Promise.all([
+        apiClient.get('/classes?limit=1000'),
+        apiClient.get('/subjects'),
+        apiClient.get('/teachers?limit=1000'),
+        apiClient.get('/students?limit=1000'),
+        apiClient.get('/families?limit=1000').catch(() => ({ data: { families: [] } })),
+        apiClient.get('/auth/profile').catch(() => null),
+        apiClient.get('/marks/exams?limit=1000').catch(() => ({ data: { exams: [] } })),
+        apiClient.get('/notices?limit=1000').catch(() => ({ data: { notices: [] } })),
+        apiClient.get('/complaints?limit=1000').catch(() => ({ data: { complaints: [] } })),
+        apiClient.get('/fees/structures').catch(() => ({ data: { structures: [] } })),
+      ]);
       setClasses(resClasses.data.classes || []);
-
-      const resSubjects = await apiClient.get('/subjects');
       setSubjects(resSubjects.data.subjects || []);
-
-      const resTeachers = await apiClient.get('/teachers?limit=1000');
       setTeachers(resTeachers.data.teachers || []);
-
-      const resStudents = await apiClient.get('/students?limit=1000');
       setStudents(resStudents.data.students || []);
-
-      const resFamilies = await apiClient.get('/families?limit=1000').catch(() => ({ data: { families: [] } }));
       setFamilies(resFamilies.data.families || []);
-
-      const resProfile = await apiClient.get('/auth/profile').catch(() => null);
       if (resProfile?.data?.user) {
         setSchoolName(resProfile.data.user.schoolId?.name || '');
       }
-
-      const resExams = await apiClient.get('/marks/exams?limit=1000').catch(() => ({ data: { exams: [] } }));
       setExams(resExams.data.exams || []);
-
-      const resNotices = await apiClient.get('/notices?limit=1000').catch(() => ({ data: { notices: [] } }));
       setNotices(resNotices.data.notices || []);
       setNoticesCount(resNotices.data.notices?.length || 0);
-
-      const resGrievances = await apiClient.get('/complaints?limit=1000').catch(() => ({ data: { complaints: [] } }));
       setGrievances(resGrievances.data.complaints || []);
-
-      const resFees = await apiClient.get('/fees/structures').catch(() => ({ data: { structures: [] } }));
       const fetchedStructures = resFees.data.structures || [];
       setFeeStructures(fetchedStructures);
 
-      // Fetch all student fee records globally for overview
-      try {
-        const allFeesData = [];
-        for (const struct of fetchedStructures) {
-          const res = await apiClient.get(`/fees/students/${struct.standard}`).catch(() => ({ data: { fees: [] } }));
-          allFeesData.push(...(res.data.fees || []));
-        }
-        setAllStudentFees(allFeesData);
-      } catch (feeErr) {
-        console.error('Failed to load all student fees for overview:', feeErr);
-      }
+      const feeResponses = await Promise.all(fetchedStructures.map((structure) =>
+        apiClient.get(`/fees/students/${structure.standard}`).catch(() => ({ data: { fees: [] } }))
+      ));
+      setAllStudentFees(feeResponses.flatMap((response) => response.data.fees || []));
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
       toast.error(error.response?.data?.message || 'Could not load dashboard data. Check the browser console for details.');

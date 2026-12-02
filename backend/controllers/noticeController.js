@@ -10,6 +10,17 @@ exports.createNotice = async (req, res) => {
       expiresAt = new Date(Date.now() + Number(visibleDays) * 24 * 60 * 60 * 1000);
     }
 
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { createNotice } = require('../repositories/mysqlCommunicationRepository');
+      const notice = await createNotice({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        role: req.user.role,
+        data: { ...req.body, expiresAt },
+      });
+      return res.status(201).json({ message: 'Notice created successfully', notice });
+    }
+
     const notice = await Notice.create({
       schoolId: req.user.schoolId,
       title,
@@ -30,7 +41,7 @@ exports.createNotice = async (req, res) => {
       notice,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -38,6 +49,18 @@ exports.createNotice = async (req, res) => {
 exports.getAllNotices = async (req, res) => {
   try {
     const { page = 1, limit = 10, isPinned } = req.query;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listNotices } = require('../repositories/mysqlDashboardRepository');
+      const result = await listNotices({
+        schoolId: req.user.schoolId,
+        page,
+        limit,
+        isPinned,
+      });
+      return res.json(result);
+    }
+
     let query = { schoolId: req.user.schoolId };
 
     if (isPinned !== undefined) query.isPinned = isPinned === 'true';
@@ -68,7 +91,7 @@ exports.getAllNotices = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -77,6 +100,18 @@ exports.getNoticesForUser = async (req, res) => {
   try {
     const { page = 1, limit = 10 } = req.query;
     const userId = req.user.userId;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listNotices } = require('../repositories/mysqlDashboardRepository');
+      const result = await listNotices({
+        schoolId: req.user.schoolId,
+        userId,
+        role: req.user.role,
+        page,
+        limit,
+      });
+      return res.json(result);
+    }
 
     let query = {
       schoolId: req.user.schoolId,
@@ -117,13 +152,24 @@ exports.getNoticesForUser = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Update Notice
 exports.updateNotice = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { updateNotice } = require('../repositories/mysqlCommunicationRepository');
+      const notice = await updateNotice({
+        schoolId: req.user.schoolId,
+        noticeId: req.params.id,
+        updates: req.body,
+      });
+      if (!notice) return res.status(404).json({ message: 'Notice not found' });
+      return res.json({ message: 'Notice updated successfully', notice });
+    }
+
     const notice = await Notice.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -142,13 +188,31 @@ exports.updateNotice = async (req, res) => {
       notice,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Delete Notice
 exports.deleteNotice = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { deleteNotice } = require('../repositories/mysqlCommunicationRepository');
+      const deleted = await deleteNotice({
+        schoolId: req.user.schoolId,
+        noticeId: req.params.id,
+      });
+      if (!deleted) return res.status(404).json({ message: 'Notice not found' });
+      try {
+        const { deleteCloudinaryFile } = require('../utils/cloudinaryHelper');
+        for (const url of deleted.attachments) {
+          if (url) await deleteCloudinaryFile(url);
+        }
+      } catch (cloudinaryError) {
+        console.error('Cloudinary cleanup error during notice delete:', cloudinaryError);
+      }
+      return res.json({ message: 'Notice deleted successfully' });
+    }
+
     const notice = await Notice.findOneAndDelete({
       _id: req.params.id,
       schoolId: req.user.schoolId,
@@ -174,13 +238,24 @@ exports.deleteNotice = async (req, res) => {
 
     res.json({ message: 'Notice deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Mark Notice as Read
 exports.markNoticeAsRead = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { markNoticeAsRead } = require('../repositories/mysqlCommunicationRepository');
+      const marked = await markNoticeAsRead({
+        schoolId: req.user.schoolId,
+        noticeId: req.params.id,
+        userId: req.user.userId,
+      });
+      if (!marked) return res.status(404).json({ message: 'Notice not found' });
+      return res.json({ message: 'Notice marked as read' });
+    }
+
     const notice = await Notice.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -199,6 +274,6 @@ exports.markNoticeAsRead = async (req, res) => {
 
     res.json({ message: 'Notice marked as read' });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };

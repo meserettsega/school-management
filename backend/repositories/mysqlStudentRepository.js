@@ -2,6 +2,11 @@ const crypto = require('crypto');
 const { getMysqlPool } = require('../config/mysqlDatabase');
 
 const fieldColumns = {
+  name: 'name',
+  email: 'email',
+  password: 'password',
+  phone: 'phone',
+  isActive: 'is_active',
   studentId: 'student_id',
   admissionNumber: 'admission_number',
   rollNumber: 'roll_number',
@@ -166,6 +171,242 @@ const listStudents = async ({ schoolId, classId, page, limit, search, user }) =>
     }),
     pagination: { total, pages: Math.ceil(total / safeLimit), currentPage: safePage },
   };
+};
+
+const getStudentById = async ({ schoolId, studentId }) => {
+  const [rows] = await getMysqlPool().execute(
+    `SELECT students.*, classes.standard AS class_standard, classes.division AS class_division
+     FROM students LEFT JOIN classes ON classes.id = students.class_id
+       AND classes.school_id = students.school_id
+     WHERE students.id = ? AND students.school_id = ? LIMIT 1`,
+    [studentId, schoolId]
+  );
+  if (rows.length === 0) return null;
+  const student = mapRow(rows[0]);
+  student.classId = rows[0].class_id
+    ? {
+        _id: rows[0].class_id,
+        standard: rows[0].class_standard,
+        division: rows[0].class_division,
+      }
+    : null;
+  return student;
+};
+
+const updateStudent = async ({ schoolId, studentId, data }) => {
+  const pool = getMysqlPool();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [studentRows] = await connection.execute(
+      'SELECT class_id FROM students WHERE id = ? AND school_id = ? LIMIT 1 FOR UPDATE',
+      [studentId, schoolId]
+    );
+    if (!studentRows.length) {
+      await connection.rollback();
+      return null;
+    }
+
+    let classId = data.classId === undefined ? studentRows[0].class_id : data.classId || null;
+    let division = data.division;
+    if (data.classStandard && data.classDivision) {
+      const [classes] = await connection.execute(
+        'SELECT id, division FROM classes WHERE school_id = ? AND standard = ? AND division = ? LIMIT 1',
+        [schoolId, String(data.classStandard).trim(), String(data.classDivision).trim()]
+      );
+      if (!classes.length) {
+        const error = new Error('Selected class was not found in this school');
+        error.statusCode = 404;
+        throw error;
+      }
+      classId = classes[0].id;
+      division = data.classDivision;
+    } else if (classId) {
+      const [classes] = await connection.execute(
+        'SELECT id, division FROM classes WHERE id = ? AND school_id = ? LIMIT 1',
+        [classId, schoolId]
+      );
+      if (!classes.length) {
+        const error = new Error('Selected class was not found in this school');
+        error.statusCode = 404;
+        throw error;
+      }
+      division = division || classes[0].division;
+    }
+
+    const [schoolRows] = await connection.execute(
+      'SELECT code, name FROM schools WHERE id = ? LIMIT 1',
+      [schoolId]
+    );
+    const updatedData = {
+      ...data,
+      classId,
+      division: division === undefined ? null : division,
+      ...(schoolRows[0] ? {
+        schoolCode: schoolRows[0].code || '',
+        schoolName: schoolRows[0].name || '',
+      } : {}),
+    };
+    const updates = [];
+    const values = [];
+    for (const [field, column] of Object.entries(fieldColumns)) {
+      if (updatedData[field] === undefined || field === 'classStandard') continue;
+      const value = updatedData[field];
+      updates.push(`\`${column}\` = ?`);
+      values.push(jsonColumns.has(column)
+        ? (value === null ? null : JSON.stringify(value))
+        : value === '' ? null : value);
+    }
+    if (updates.length) {
+      await connection.execute(
+        `UPDATE students SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP(3)
+         WHERE id = ? AND school_id = ?`,
+        [...values, studentId, schoolId]
+      );
+    }
+    if (studentRows[0].class_id !== classId) {
+      if (studentRows[0].class_id) {
+        await connection.execute(
+          'UPDATE classes SET student_count = GREATEST(student_count - 1, 0) WHERE id = ? AND school_id = ?',
+          [studentRows[0].class_id, schoolId]
+        );
+      }
+      if (classId) {
+        await connection.execute(
+          'UPDATE classes SET student_count = student_count + 1 WHERE id = ? AND school_id = ?',
+          [classId, schoolId]
+        );
+      }
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') {
+      error.statusCode = 400;
+      error.message = 'Student email or admission number already exists';
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return getStudentById({ schoolId, studentId });
+};
+
+const promoteStudent = async ({ schoolId, studentId, classId }) => {
+  const connection = await getMysqlPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [studentRows] = await connection.execute(
+      'SELECT class_id FROM students WHERE id = ? AND school_id = ? LIMIT 1 FOR UPDATE',
+      [studentId, schoolId]
+    );
+    if (!studentRows.length) {
+      await connection.rollback();
+      return null;
+    }
+    const [classRows] = await connection.execute(
+      'SELECT id, division FROM classes WHERE id = ? AND school_id = ? LIMIT 1',
+      [classId, schoolId]
+    );
+    if (!classRows.length) {
+      const error = new Error('Selected class was not found in this school');
+      error.statusCode = 404;
+      throw error;
+    }
+    const previousClassId = studentRows[0].class_id;
+    if (previousClassId !== classId) {
+      if (previousClassId) {
+        await connection.execute(
+          'UPDATE classes SET student_count = GREATEST(student_count - 1, 0) WHERE id = ? AND school_id = ?',
+          [previousClassId, schoolId]
+        );
+      }
+      await connection.execute(
+        `UPDATE classes SET student_count = student_count + 1
+         WHERE id = ? AND school_id = ?`,
+        [classId, schoolId]
+      );
+      await connection.execute(
+        `UPDATE students SET class_id = ?, division = ?, updated_at = CURRENT_TIMESTAMP(3)
+         WHERE id = ? AND school_id = ?`,
+        [classId, classRows[0].division, studentId, schoolId]
+      );
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return getStudentById({ schoolId, studentId });
+};
+
+const deleteStudent = async ({ schoolId, studentId }) => {
+  const connection = await getMysqlPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [studentRows] = await connection.execute(
+      `SELECT students.*, classes.standard AS class_standard, classes.division AS class_division
+       FROM students LEFT JOIN classes ON classes.id = students.class_id
+         AND classes.school_id = students.school_id
+       WHERE students.id = ? AND students.school_id = ? LIMIT 1 FOR UPDATE`,
+      [studentId, schoolId]
+    );
+    if (!studentRows.length) {
+      await connection.rollback();
+      return null;
+    }
+
+    const student = mapRow(studentRows[0]);
+    if (studentRows[0].class_id) {
+      await connection.execute(
+        'UPDATE classes SET student_count = GREATEST(student_count - 1, 0) WHERE id = ? AND school_id = ?',
+        [studentRows[0].class_id, schoolId]
+      );
+    }
+
+    const [feeRows] = await connection.execute(
+      'SELECT id FROM student_fees WHERE school_id = ? AND student_id = ?',
+      [schoolId, studentId]
+    );
+    if (feeRows.length) {
+      const feeIds = feeRows.map((row) => row.id);
+      await connection.execute(
+        `DELETE FROM student_fee_installments WHERE student_fee_id IN (${feeIds.map(() => '?').join(', ')})`,
+        feeIds
+      );
+    }
+    const [attemptRows] = await connection.execute(
+      'SELECT id FROM national_exam_attempts WHERE school_id = ? AND student_id = ?',
+      [schoolId, studentId]
+    );
+    if (attemptRows.length) {
+      const attemptIds = attemptRows.map((row) => row.id);
+      await connection.execute(
+        `DELETE FROM national_exam_attempt_answers WHERE attempt_id IN (${attemptIds.map(() => '?').join(', ')})`,
+        attemptIds
+      );
+      await connection.execute(
+        `DELETE FROM national_exam_attempts WHERE school_id = ? AND student_id = ?`,
+        [schoolId, studentId]
+      );
+    }
+    await connection.execute('DELETE FROM family_children WHERE student_id = ?', [studentId]);
+    await connection.execute('DELETE FROM student_fees WHERE school_id = ? AND student_id = ?', [schoolId, studentId]);
+    await connection.execute('DELETE FROM homework_submissions WHERE student_id = ?', [studentId]);
+    await connection.execute('DELETE FROM student_subjects WHERE student_id = ?', [studentId]);
+    await connection.execute('DELETE FROM marks WHERE school_id = ? AND student_id = ?', [schoolId, studentId]);
+    await connection.execute('DELETE FROM attendance WHERE school_id = ? AND student_id = ?', [schoolId, studentId]);
+    await connection.execute('DELETE FROM students WHERE id = ? AND school_id = ?', [studentId, schoolId]);
+    await connection.commit();
+    return student;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 };
 
 const createStudent = async ({ schoolId, data }) => {
@@ -352,4 +593,11 @@ const createStudent = async ({ schoolId, data }) => {
   return student;
 };
 
-module.exports = { createStudent, listStudents };
+module.exports = {
+  createStudent,
+  deleteStudent,
+  getStudentById,
+  listStudents,
+  promoteStudent,
+  updateStudent,
+};

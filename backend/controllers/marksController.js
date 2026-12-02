@@ -12,6 +12,15 @@ exports.createExam = async (req, res) => {
       return res.status(403).json({ message: 'Access denied. Teachers are not allowed to create assessments/exams.' });
     }
 
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { createExam } = require('../repositories/mysqlMarksRepository');
+      const exam = await createExam({
+        schoolId: req.user.schoolId,
+        data: { name, classId, subjectId, date, totalMarks, passingMarks },
+      });
+      return res.status(201).json({ message: 'Exam created successfully', exam });
+    }
+
     const exam = await Exam.create({
       schoolId: req.user.schoolId,
       name,
@@ -29,7 +38,7 @@ exports.createExam = async (req, res) => {
       exam,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -37,6 +46,18 @@ exports.createExam = async (req, res) => {
 exports.getAllExams = async (req, res) => {
   try {
     const { classId, page = 1, limit = 10 } = req.query;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listExams } = require('../repositories/mysqlDashboardRepository');
+      const result = await listExams({
+        schoolId: req.user.schoolId,
+        classId,
+        page,
+        limit,
+      });
+      return res.json(result);
+    }
+
     let query = { schoolId: req.user.schoolId };
 
     if (classId) query.classId = classId;
@@ -77,7 +98,7 @@ exports.getAllExams = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -85,6 +106,26 @@ exports.getAllExams = async (req, res) => {
 exports.enterMarks = async (req, res) => {
   try {
     const { examId, studentId, subjectId, marks, outOfMarks, passStatus, remarks } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { enterMark } = require('../repositories/mysqlMarksRepository');
+      const result = await enterMark({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        role: req.user.role,
+        examId,
+        studentId,
+        subjectId,
+        marks,
+        outOfMarks,
+        passStatus,
+        remarks,
+      });
+      return res.status(result.isNew ? 201 : 200).json({
+        message: result.isNew ? 'Marks entered successfully' : 'Marks updated',
+        marks: result.mark,
+      });
+    }
 
     const exam = await Exam.findById(examId);
     if (!exam) {
@@ -142,7 +183,7 @@ exports.enterMarks = async (req, res) => {
       marks: newMarks,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -153,6 +194,19 @@ exports.bulkEnterMarks = async (req, res) => {
 
     if (!Array.isArray(marksData)) {
       return res.status(400).json({ message: 'Marks data must be an array' });
+    }
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { bulkEnterMarks } = require('../repositories/mysqlMarksRepository');
+      const result = await bulkEnterMarks({
+        schoolId: req.user.schoolId,
+        userId: req.user.userId,
+        role: req.user.role,
+        examId,
+        subjectId,
+        marksData,
+      });
+      return res.json({ message: 'Marks entered successfully', ...result });
     }
 
     const exam = await Exam.findById(examId);
@@ -224,7 +278,7 @@ exports.bulkEnterMarks = async (req, res) => {
       errors,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -232,6 +286,12 @@ exports.bulkEnterMarks = async (req, res) => {
 exports.getStudentMarks = async (req, res) => {
   try {
     const { studentId } = req.params;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listStudentMarks } = require('../repositories/mysqlMarksRepository');
+      const marks = await listStudentMarks({ schoolId: req.user.schoolId, studentId });
+      return res.json({ marks });
+    }
 
     const marks = await Marks.find({
       studentId,
@@ -243,7 +303,7 @@ exports.getStudentMarks = async (req, res) => {
 
     res.json({ marks });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -251,6 +311,17 @@ exports.getStudentMarks = async (req, res) => {
 exports.getExamResult = async (req, res) => {
   try {
     const { examId } = req.params;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { getExamResult } = require('../repositories/mysqlMarksRepository');
+      const result = await getExamResult({
+        schoolId: req.user.schoolId,
+        examId,
+        userId: req.user.userId,
+        role: req.user.role,
+      });
+      return res.json(result);
+    }
 
     const exam = await Exam.findById(examId);
     if (!exam) {
@@ -298,7 +369,7 @@ exports.getExamResult = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
@@ -306,6 +377,17 @@ exports.getExamResult = async (req, res) => {
 exports.getToppers = async (req, res) => {
   try {
     const { classId, examId, limit = 10 } = req.query;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { listToppers } = require('../repositories/mysqlMarksRepository');
+      const toppers = await listToppers({
+        schoolId: req.user.schoolId,
+        classId,
+        examId,
+        limit,
+      });
+      return res.json({ toppers });
+    }
 
     let query = { schoolId: req.user.schoolId };
     if (examId) query.examId = examId;
@@ -317,13 +399,25 @@ exports.getToppers = async (req, res) => {
 
     res.json({ toppers });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Update Exam
 exports.updateExam = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { updateExam } = require('../repositories/mysqlMarksRepository');
+      const exam = await updateExam({
+        schoolId: req.user.schoolId,
+        examId: req.params.id,
+        updates: req.body,
+        userId: req.user.userId,
+        role: req.user.role,
+      });
+      return res.json({ message: 'Exam updated successfully', exam });
+    }
+
     const exam = await Exam.findOne({ _id: req.params.id, schoolId: req.user.schoolId });
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
@@ -346,13 +440,24 @@ exports.updateExam = async (req, res) => {
     const updatedExam = await Exam.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
     res.json({ message: 'Exam updated successfully', exam: updatedExam });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 
 // Delete Exam
 exports.deleteExam = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { deleteExam } = require('../repositories/mysqlMarksRepository');
+      await deleteExam({
+        schoolId: req.user.schoolId,
+        examId: req.params.id,
+        userId: req.user.userId,
+        role: req.user.role,
+      });
+      return res.json({ message: 'Exam and its marks deleted successfully' });
+    }
+
     const exam = await Exam.findOne({ _id: req.params.id, schoolId: req.user.schoolId });
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
@@ -379,6 +484,6 @@ exports.deleteExam = async (req, res) => {
     await Notice.deleteMany({ examId: req.params.id, schoolId: req.user.schoolId });
     res.json({ message: 'Exam and its marks deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };

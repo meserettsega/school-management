@@ -1,10 +1,32 @@
 const Homework = require('../models/Homework');
 const Student = require('../models/Student');
+const {
+  createHomework: createMysqlHomework,
+  deleteHomework: deleteMysqlHomework,
+  gradeHomework: gradeMysqlHomework,
+  listHomework: listMysqlHomework,
+  listStudentHomework: listMysqlStudentHomework,
+  submitHomework: submitMysqlHomework,
+  updateHomework: updateMysqlHomework,
+} = require('../repositories/mysqlHomeworkRepository');
+
+const sendDatabaseError = (res, error) =>
+  res.status(error.statusCode || (error.code === 'ER_DUP_ENTRY' ? 400 : 500))
+    .json({ message: error.message });
 
 // Create Homework
 exports.createHomework = async (req, res) => {
   try {
     const { classStandard, classDivision, subjectId, subjectName, title, description, dueDate } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const homework = await createMysqlHomework({
+        schoolId: req.user.schoolId,
+        teacherId: req.user.userId,
+        data: { classStandard, classDivision, subjectId, subjectName, title, description, dueDate },
+      });
+      return res.status(201).json({ message: 'Homework assigned successfully', homework });
+    }
 
     const Class = require('../models/Class');
     let resolvedClassId;
@@ -88,6 +110,7 @@ exports.createHomework = async (req, res) => {
       homework,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -97,6 +120,16 @@ exports.getAllHomework = async (req, res) => {
   try {
     const { classId, subjectId, page = 1, limit = 10 } = req.query;
     let query = { schoolId: req.user.schoolId };
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.json(await listMysqlHomework({
+        schoolId: req.user.schoolId,
+        classId,
+        subjectId,
+        page,
+        limit,
+      }));
+    }
 
     if (classId) query.classId = classId;
     if (subjectId) query.subjectId = subjectId;
@@ -119,6 +152,7 @@ exports.getAllHomework = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -127,6 +161,17 @@ exports.getAllHomework = async (req, res) => {
 exports.getHomeworkForStudent = async (req, res) => {
   try {
     const { page = 1, limit = 10 } = req.query;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await listMysqlStudentHomework({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        page,
+        limit,
+      });
+      if (!result) return res.status(404).json({ message: 'Student not found' });
+      return res.json(result);
+    }
 
     const student = await Student.findOne({
       _id: req.user.userId,
@@ -153,6 +198,7 @@ exports.getHomeworkForStudent = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -161,6 +207,18 @@ exports.getHomeworkForStudent = async (req, res) => {
 exports.submitHomework = async (req, res) => {
   try {
     const { homeworkId, fileUrl, reasonForMissing } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const homework = await submitMysqlHomework({
+        schoolId: req.user.schoolId,
+        studentId: req.user.userId,
+        homeworkId: homeworkId || req.params.id,
+        fileUrl,
+        reasonForMissing,
+      });
+      if (!homework) return res.status(404).json({ message: 'Homework not found' });
+      return res.json({ message: 'Homework submitted successfully', homework });
+    }
 
     const homework = await Homework.findOne({
       _id: homeworkId || req.params.id,
@@ -208,6 +266,7 @@ exports.submitHomework = async (req, res) => {
       homework,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -216,6 +275,19 @@ exports.submitHomework = async (req, res) => {
 exports.gradeHomework = async (req, res) => {
   try {
     const { homeworkId, studentId, marks, feedback } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const result = await gradeMysqlHomework({
+        schoolId: req.user.schoolId,
+        homeworkId: homeworkId || req.params.id,
+        studentId,
+        marks,
+        feedback,
+      });
+      if (result.notFound === 'homework') return res.status(404).json({ message: 'Homework not found' });
+      if (result.notFound === 'submission') return res.status(404).json({ message: 'Submission not found' });
+      return res.json({ message: 'Homework graded successfully', submission: result });
+    }
 
     const homework = await Homework.findOne({
       _id: homeworkId || req.params.id,
@@ -242,6 +314,7 @@ exports.gradeHomework = async (req, res) => {
       submission,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -249,6 +322,16 @@ exports.gradeHomework = async (req, res) => {
 // Update Homework
 exports.updateHomework = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const homework = await updateMysqlHomework({
+        schoolId: req.user.schoolId,
+        homeworkId: req.params.id,
+        data: req.body,
+      });
+      if (!homework) return res.status(404).json({ message: 'Homework not found' });
+      return res.json({ message: 'Homework updated successfully', homework });
+    }
+
     const homework = await Homework.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -267,6 +350,7 @@ exports.updateHomework = async (req, res) => {
       homework,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };
@@ -274,6 +358,15 @@ exports.updateHomework = async (req, res) => {
 // Delete Homework
 exports.deleteHomework = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const deleted = await deleteMysqlHomework({
+        schoolId: req.user.schoolId,
+        homeworkId: req.params.id,
+      });
+      if (!deleted) return res.status(404).json({ message: 'Homework not found' });
+      return res.json({ message: 'Homework deleted successfully' });
+    }
+
     const homework = await Homework.findOneAndDelete({
       _id: req.params.id,
       schoolId: req.user.schoolId,
@@ -285,6 +378,7 @@ exports.deleteHomework = async (req, res) => {
 
     res.json({ message: 'Homework deleted successfully' });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') return sendDatabaseError(res, error);
     res.status(500).json({ message: error.message });
   }
 };

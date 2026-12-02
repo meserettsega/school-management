@@ -85,6 +85,18 @@ exports.getAllStudents = async (req, res) => {
 // Get Student by ID
 exports.getStudentById = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      if (req.user.role === 'student' && req.user.userId !== req.params.id) {
+        return res.status(403).json({ message: 'Access denied' });
+      }
+      const student = await mysqlStudents.getStudentById({
+        schoolId: req.user.schoolId,
+        studentId: req.params.id,
+      });
+      if (!student) return res.status(404).json({ message: 'Student not found' });
+      return res.json({ student });
+    }
+
     const student = await Student.findById(req.params.id)
       .populate('classId')
       .populate('schoolId');
@@ -104,6 +116,9 @@ exports.getStudentById = async (req, res) => {
 
     res.json({ student });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -247,6 +262,23 @@ exports.createStudent = async (req, res) => {
 // Update Student
 exports.updateStudent = async (req, res) => {
   try {
+    if (process.env.DB_ENGINE === 'mysql') {
+      const data = { ...req.body };
+      if (data.password) {
+        const { hashPassword } = require('../utils/password');
+        data.password = await hashPassword(data.password);
+      } else {
+        delete data.password;
+      }
+      const student = await mysqlStudents.updateStudent({
+        schoolId: req.user.schoolId,
+        studentId: req.params.id,
+        data,
+      });
+      if (!student) return res.status(404).json({ message: 'Student not found' });
+      return res.json({ message: 'Student updated successfully', student });
+    }
+
     let resolvedClassId = req.body.classId;
     let resolvedDivision = req.body.division;
 
@@ -312,6 +344,9 @@ exports.updateStudent = async (req, res) => {
       student,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -321,6 +356,26 @@ exports.deleteStudent = async (req, res) => {
   try {
     if (req.user.role !== 'admin') {
       return res.status(403).json({ message: 'Access denied. Only administrators can delete students.' });
+    }
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const student = await mysqlStudents.deleteStudent({
+        schoolId: req.user.schoolId,
+        studentId: req.params.id,
+      });
+      if (!student) return res.status(404).json({ message: 'Student not found' });
+      try {
+        const { deleteCloudinaryFile } = require('../utils/cloudinaryHelper');
+        if (student.photo) await deleteCloudinaryFile(student.photo);
+        if (student.documents) {
+          for (const documentUrl of Object.values(student.documents)) {
+            if (documentUrl) await deleteCloudinaryFile(documentUrl);
+          }
+        }
+      } catch (cloudinaryError) {
+        console.error('Cloudinary cleanup error during student delete:', cloudinaryError);
+      }
+      return res.json({ message: 'Student deleted successfully' });
     }
 
     const student = await Student.findOneAndDelete({
@@ -363,6 +418,9 @@ exports.deleteStudent = async (req, res) => {
 
     res.json({ message: 'Student deleted successfully' });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -371,6 +429,16 @@ exports.deleteStudent = async (req, res) => {
 exports.promoteStudent = async (req, res) => {
   try {
     const { newClassId } = req.body;
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const student = await mysqlStudents.promoteStudent({
+        schoolId: req.user.schoolId,
+        studentId: req.params.id,
+        classId: newClassId,
+      });
+      if (!student) return res.status(404).json({ message: 'Student not found' });
+      return res.json({ message: 'Student promoted successfully', student });
+    }
 
     const student = await Student.findOneAndUpdate(
       { _id: req.params.id, schoolId: req.user.schoolId },
@@ -387,6 +455,9 @@ exports.promoteStudent = async (req, res) => {
       student,
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -396,6 +467,39 @@ exports.getStudentAttendance = async (req, res) => {
   try {
     if (req.user.role === 'student' && req.user.userId !== req.params.id) {
       return res.status(403).json({ message: 'Access denied' });
+    }
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      const { page = 1, limit = 10 } = req.query;
+      const { getUserAttendance } = require('../repositories/mysqlAttendanceRepository');
+      const parsedLimit = Number.parseInt(limit, 10);
+      const safeLimit = Number.isInteger(parsedLimit) && parsedLimit > 0
+        ? Math.min(parsedLimit, 1000)
+        : 10;
+      const result = await getUserAttendance({
+        schoolId: req.user.schoolId,
+        userId: req.params.id,
+        pageValue: page,
+        limitValue: safeLimit,
+      });
+      const pageAttendance = result.attendance;
+      return res.json({
+        attendance: pageAttendance,
+        stats: {
+          totalDays: pageAttendance.length,
+          presentDays: pageAttendance.filter(record => record.status === 'Present').length,
+          absentDays: pageAttendance.filter(record => record.status === 'Absent').length,
+          leaveDays: pageAttendance.filter(record => record.status === 'Leave').length,
+          lateDays: pageAttendance.filter(record => record.status === 'Late').length,
+          percentage: pageAttendance.length
+            ? ((pageAttendance.filter(record => record.status === 'Present').length / pageAttendance.length) * 100).toFixed(2)
+            : 0,
+        },
+        pagination: {
+          total: result.totalRecords,
+          pages: Math.ceil(result.totalRecords / safeLimit),
+        },
+      });
     }
 
     const Attendance = require('../models/Attendance');
@@ -429,6 +533,9 @@ exports.getStudentAttendance = async (req, res) => {
       },
     });
   } catch (error) {
+    if (process.env.DB_ENGINE === 'mysql') {
+      return res.status(error.statusCode || 500).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -446,6 +553,29 @@ exports.bulkImportStudents = async (req, res) => {
 
     const createdStudents = [];
     const errors = [];
+
+    if (process.env.DB_ENGINE === 'mysql') {
+      for (let i = 0; i < students.length; i++) {
+        try {
+          const student = students[i];
+          const newStudent = await mysqlStudents.createStudent({
+            schoolId: req.user.schoolId,
+            data: {
+              ...student,
+              password: await hashPassword(student.password),
+            },
+          });
+          createdStudents.push(newStudent);
+        } catch (error) {
+          errors.push({ row: i + 1, error: error.message });
+        }
+      }
+      return res.json({
+        message: 'Bulk import completed',
+        created: createdStudents.length,
+        errors,
+      });
+    }
 
     for (let i = 0; i < students.length; i++) {
       try {
