@@ -1,9 +1,15 @@
 import axios from 'axios';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+export const API_URL = import.meta.env.VITE_API_URL || (
+  import.meta.env.PROD
+    ? 'https://schoolhub.safenetstu.com/api'
+    : 'http://localhost:5000/api'
+);
+const API_TIMEOUT_MS = 10000;
 
 const apiClient = axios.create({
   baseURL: API_URL,
+  timeout: API_TIMEOUT_MS,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -34,7 +40,7 @@ apiClient.interceptors.response.use(
         const refreshToken = localStorage.getItem('refreshToken');
         const response = await axios.post(`${API_URL}/auth/refresh-token`, {
           refreshToken,
-        });
+        }, { timeout: API_TIMEOUT_MS });
 
         const { accessToken, refreshToken: newRefreshToken } = response.data;
         localStorage.setItem('accessToken', accessToken);

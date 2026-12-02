@@ -1,3 +1,5 @@
+import { API_URL } from './apiClient';
+
 /**
  * fileProxy.js
  * 
@@ -6,7 +8,7 @@
  * to the end user.
  */
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5001/api';
+const API_BASE = API_URL;
 
 /**
  * Returns the URL that should be used in <a href> / <img src> / window.open()
