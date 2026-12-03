@@ -10,6 +10,7 @@ import MessagingPanel from '../../components/MessagingPanel';
 import MessageNotifications from '../../components/MessageNotifications';
 import NationalExamManager from '../../components/NationalExamManager';
 import DashboardAnalytics from '../../components/DashboardAnalytics';
+import SemesterCertificateModal from '../../components/SemesterCertificateModal';
 
 const AdminDashboard = () => {
   const getTabFromHash = () => {
@@ -368,6 +369,7 @@ const AdminDashboard = () => {
     email: '',
     password: '',
     phone: '',
+    avatar: '',
     employeeId: '',
     staffCode: '',
     firstName: '',
@@ -533,6 +535,7 @@ const AdminDashboard = () => {
   const [adminFilterEndDate, setAdminFilterEndDate] = useState(new Date().toISOString().split('T')[0]);
   const [adminStudentModalTab, setAdminStudentModalTab] = useState('info');
   const [adminLoadingDetails, setAdminLoadingDetails] = useState(false);
+  const [certificateStudent, setCertificateStudent] = useState(null);
   const [showAddAttendanceOverride, setShowAddAttendanceOverride] = useState(false);
   const [adminNewAtt, setAdminNewAtt] = useState({ date: new Date().toISOString().split('T')[0], status: 'Present', subjectId: '', remarks: '' });
 
@@ -782,6 +785,7 @@ const AdminDashboard = () => {
     setEditingTeacherId(null);
     setTeacherForm({
       name: '', email: '', password: '', phone: '', employeeId: '', staffCode: '',
+      avatar: '',
       firstName: '', middleName: '', lastName: '', gender: 'Male', dateOfBirth: '',
       bloodGroup: '', aadhaarNumber: '', panNumber: '', nationality: 'Indian',
       maritalStatus: 'Single', alternateMobileNumber: '', emergencyContactNumber: '',
@@ -808,6 +812,7 @@ const AdminDashboard = () => {
       email: teacher.email || '',
       password: '',
       phone: teacher.phone || '',
+      avatar: teacher.avatar || '',
       employeeId: teacher.employeeId || '',
       staffCode: teacher.staffCode || '',
       firstName: teacher.firstName || '',
@@ -2284,7 +2289,14 @@ const AdminDashboard = () => {
                               </div>
                             </div>
 
-                            <div className="flex justify-end pt-2">
+                            <div className="flex flex-wrap justify-end gap-2 pt-2">
+                              <button
+                                type="button"
+                                onClick={() => setCertificateStudent(student)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100"
+                              >
+                                <Award className="h-4 w-4" /> Semester certificate
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -4714,20 +4726,23 @@ const AdminDashboard = () => {
 
         {/* --- ADD TEACHER MODAL --- */}
         {showAddTeacherModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm overflow-y-auto">
-            <div className="w-full max-w-4xl bg-[#fffaf3] rounded-[2rem] border border-[#d9c5b0] p-6 shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto">
+          <div className="registration-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-sm overflow-y-auto sm:p-6">
+            <div className="registration-dialog registration-dialog--teacher w-full max-w-6xl rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl space-y-5 max-h-[94vh] overflow-y-auto sm:p-7">
               <div className="flex justify-between items-center border-b border-[#d9c5b0] pb-4">
                 <div>
-                  <h2 className="text-2xl font-black text-[#3f2a1d]">{editingTeacherId ? 'Edit Teacher Details' : 'Add New Teacher'}</h2>
-                  <p className="text-sm text-[#7f634e]">Provide detailed professional, contact, payroll and qualification data.</p>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Teachers / {editingTeacherId ? 'Edit teacher' : 'Add teacher'}</p>
+                  <h2 className="mt-1 text-2xl font-extrabold text-slate-900">{editingTeacherId ? 'Edit teacher details' : 'Add teacher'}</h2>
+                  <p className="mt-1 text-sm text-slate-500">Register a teacher and assign their academic responsibilities.</p>
                 </div>
                 <button onClick={() => setShowAddTeacherModal(false)} className="p-2 text-[#8a6a50] hover:bg-[#f4ecdf] rounded-full transition">
                   <X className="h-6 w-6" />
                 </button>
               </div>
 
+              <div className="registration-layout">
+                <div className="registration-main">
               {/* Form Tabs */}
-              <div className="flex border-b border-[#d9c5b0] gap-4 overflow-x-auto pb-2">
+              <div className="registration-tabs flex border-b border-[#d9c5b0] gap-4 overflow-x-auto pb-2">
                 {[
                   ['basic', 'Basic Info'],
                   ['contact', 'Contact'],
@@ -4740,14 +4755,14 @@ const AdminDashboard = () => {
                     key={tab}
                     type="button"
                     onClick={() => setTeacherModalTab(tab)}
-                    className={`px-3 py-1.5 text-xs font-bold whitespace-nowrap rounded-xl transition ${teacherModalTab === tab ? 'bg-[#7a4e2d] text-[#f7efe4]' : 'text-[#8a6a50] hover:bg-[#f4ecdf]'}`}
+                    className={`registration-tab px-3 py-1.5 text-xs font-bold whitespace-nowrap rounded-xl transition ${teacherModalTab === tab ? 'is-active bg-[#7a4e2d] text-[#f7efe4]' : 'text-[#8a6a50] hover:bg-[#f4ecdf]'}`}
                   >
                     {label}
                   </button>
                 ))}
               </div>
 
-              <form onSubmit={handleTeacherSubmit} className="space-y-6">
+              <form onSubmit={handleTeacherSubmit} className="registration-form space-y-6">
                 
                 {/* TAB 1: BASIC INFORMATION */}
                 {teacherModalTab === 'basic' && (
@@ -5310,6 +5325,31 @@ const AdminDashboard = () => {
                   </button>
                 </div>
               </form>
+                </div>
+
+                <aside className="registration-profile">
+                  <div className="registration-profile-card">
+                    <h3>Teacher photo</h3>
+                    <div className="registration-avatar">
+                      {teacherForm.avatar ? (
+                        <img src={teacherForm.avatar} alt="Teacher profile" />
+                      ) : (
+                        <User className="h-10 w-10" />
+                      )}
+                    </div>
+                    <label className="registration-upload-button">
+                      {uploadingField === 'avatar' ? 'Uploading…' : 'Upload photo'}
+                      <input type="file" accept="image/*" disabled={uploadingField === 'avatar'} onChange={(e) => handleFileUpload(e, 'avatar', 'teacher')} />
+                    </label>
+                    <p className="registration-helper">Use a clear, face-visible image. JPG or PNG recommended.</p>
+                  </div>
+                  <div className="registration-profile-card registration-id-card">
+                    <h3>Teacher ID</h3>
+                    <strong>{teacherForm.employeeId || teacherForm.staffCode || 'Assigned on registration'}</strong>
+                    <p>Use this identifier for school records.</p>
+                  </div>
+                </aside>
+              </div>
             </div>
           </div>
         )}
@@ -5488,20 +5528,23 @@ const AdminDashboard = () => {
 
         {/* --- ADD STUDENT MODAL --- */}
         {showAddStudentModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm overflow-y-auto">
-            <div className="w-full max-w-4xl bg-[#fffaf3] rounded-[2rem] border border-[#d9c5b0] p-6 shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto">
+          <div className="registration-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-sm overflow-y-auto sm:p-6">
+            <div className="registration-dialog registration-dialog--student w-full max-w-6xl rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl space-y-5 max-h-[94vh] overflow-y-auto sm:p-7">
               <div className="flex justify-between items-center border-b border-[#d9c5b0] pb-4">
                 <div>
-                  <h2 className="text-2xl font-black text-[#3f2a1d]">{editingStudentId ? 'Edit Student Details' : 'Add New Student'}</h2>
-                  <p className="text-sm text-[#7f634e]">Register student details, login info, and upload supporting documents.</p>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Students / {editingStudentId ? 'Edit student' : 'Add student'}</p>
+                  <h2 className="mt-1 text-2xl font-extrabold text-slate-900">{editingStudentId ? 'Edit student details' : 'Add student'}</h2>
+                  <p className="mt-1 text-sm text-slate-500">Complete the student record. Fields marked with * are required.</p>
                 </div>
                 <button onClick={() => setShowAddStudentModal(false)} className="p-2 text-[#8a6a50] hover:bg-[#f4ecdf] rounded-full transition">
                   <X className="h-6 w-6" />
                 </button>
               </div>
 
+              <div className="registration-layout">
+                <div className="registration-main">
               {/* Form Tabs */}
-              <div className="flex border-b border-[#d9c5b0] gap-4 overflow-x-auto pb-2">
+              <div className="registration-tabs flex border-b border-[#d9c5b0] gap-4 overflow-x-auto pb-2">
                 {[
                   ['basic', 'Basic Info'],
                   ['contact', 'Contact'],
@@ -5515,14 +5558,14 @@ const AdminDashboard = () => {
                     key={tab}
                     type="button"
                     onClick={() => setStudentModalTab(tab)}
-                    className={`px-3 py-1.5 text-xs font-bold whitespace-nowrap rounded-xl transition ${studentModalTab === tab ? 'bg-[#7a4e2d] text-[#f7efe4]' : 'text-[#8a6a50] hover:bg-[#f4ecdf]'}`}
+                    className={`registration-tab px-3 py-1.5 text-xs font-bold whitespace-nowrap rounded-xl transition ${studentModalTab === tab ? 'is-active bg-[#7a4e2d] text-[#f7efe4]' : 'text-[#8a6a50] hover:bg-[#f4ecdf]'}`}
                   >
                     {label}
                   </button>
                 ))}
               </div>
 
-              <form onSubmit={handleStudentSubmit} className="space-y-6">
+              <form onSubmit={handleStudentSubmit} className="registration-form space-y-6">
                 
                 {/* TAB 1: BASIC INFORMATION */}
                 {studentModalTab === 'basic' && (
@@ -5582,20 +5625,6 @@ const AdminDashboard = () => {
                     <div>
                       <label className="block text-xs font-bold text-[#6d4c35] mb-1">Caste/Category (Optional)</label>
                       <input type="text" value={studentForm.casteCategory || ''} onChange={(e) => setStudentForm({...studentForm, casteCategory: e.target.value})} className="w-full rounded-xl border border-[#d9c5b0] bg-[#faf4ea] px-3 py-2 text-sm outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[#6d4c35] mb-1">Student Photo (PDF / Image)</label>
-                      <input 
-                        type="file" 
-                        onChange={(e) => handleFileUpload(e, 'photo', 'student')} 
-                        className="w-full text-xs text-[#6d4c35] file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#7a4e2d] file:text-[#f7efe4] hover:file:bg-[#624021]" 
-                      />
-                      {uploadingField === 'photo' && <p className="text-xs text-amber-600 mt-1">Uploading...</p>}
-                      {studentForm.photo && (
-                        <p className="text-xs text-green-600 mt-1">
-                          ✓ Photo uploaded: <a href={studentForm.photo} target="_blank" rel="noopener noreferrer" className="underline font-semibold">View photo</a>
-                        </p>
-                      )}
                     </div>
                   </div>
                 )}
@@ -5997,6 +6026,31 @@ const AdminDashboard = () => {
                   </button>
                 </div>
               </form>
+                </div>
+
+                <aside className="registration-profile">
+                  <div className="registration-profile-card">
+                    <h3>Student photo</h3>
+                    <div className="registration-avatar">
+                      {studentForm.photo ? (
+                        <img src={studentForm.photo} alt="Student profile" />
+                      ) : (
+                        <User className="h-10 w-10" />
+                      )}
+                    </div>
+                    <label className="registration-upload-button">
+                      {uploadingField === 'photo' ? 'Uploading…' : 'Upload photo'}
+                      <input type="file" accept="image/*" disabled={uploadingField === 'photo'} onChange={(e) => handleFileUpload(e, 'photo', 'student')} />
+                    </label>
+                    <p className="registration-helper">Use a clear, face-visible image. JPG or PNG recommended.</p>
+                  </div>
+                  <div className="registration-profile-card registration-id-card">
+                    <h3>Student ID</h3>
+                    <strong>{studentForm.studentId || studentForm.admissionNumber || 'Assigned on registration'}</strong>
+                    <p>Generated when the student record is saved.</p>
+                  </div>
+                </aside>
+              </div>
             </div>
           </div>
         )}
@@ -6479,6 +6533,16 @@ const AdminDashboard = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {certificateStudent && (
+          <SemesterCertificateModal
+            key={certificateStudent._id}
+            student={certificateStudent}
+            exams={exams}
+            schoolName={schoolName}
+            onClose={() => setCertificateStudent(null)}
+          />
         )}
 
         {/* Class Setup Modal */}
